@@ -3,7 +3,6 @@ package dev.jdtech.jellyfin.models
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import org.jellyfin.sdk.model.api.MediaStream
 import org.jellyfin.sdk.model.api.MediaStreamType
-import org.jellyfin.sdk.model.api.VideoRangeType
 
 data class FindroidMediaStream(
     val title: String,
@@ -14,7 +13,7 @@ data class FindroidMediaStream(
     val isExternal: Boolean,
     val path: String?,
     val channelLayout: String?,
-    val videoRangeType: VideoRangeType?,
+    val videoRangeType: String?,
     val height: Int?,
     val width: Int?,
     val videoDoViTitle: String?,
@@ -47,7 +46,7 @@ fun FindroidMediaStreamDto.toFindroidMediaStream(): FindroidMediaStream {
         isExternal = isExternal,
         path = path,
         channelLayout = channelLayout,
-        videoRangeType = VideoRangeType.fromNameOrNull(videoRangeType ?: ""),
+        videoRangeType = videoRangeType,
         height = height,
         width = width,
         videoDoViTitle = videoDoViTitle,

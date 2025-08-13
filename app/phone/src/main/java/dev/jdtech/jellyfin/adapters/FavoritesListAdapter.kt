@@ -5,18 +5,18 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import dev.jdtech.jellyfin.core.Constants
+import dev.jdtech.jellyfin.Constants
 import dev.jdtech.jellyfin.databinding.FavoriteSectionBinding
-import dev.jdtech.jellyfin.models.CollectionSection
+import dev.jdtech.jellyfin.models.FavoriteSection
 import dev.jdtech.jellyfin.models.FindroidItem
 
 class FavoritesListAdapter(
     private val onItemClickListener: (item: FindroidItem) -> Unit,
-) : ListAdapter<CollectionSection, FavoritesListAdapter.SectionViewHolder>(DiffCallback) {
+) : ListAdapter<FavoriteSection, FavoritesListAdapter.SectionViewHolder>(DiffCallback) {
     class SectionViewHolder(private var binding: FavoriteSectionBinding) :
         RecyclerView.ViewHolder(binding.root) {
         fun bind(
-            section: CollectionSection,
+            section: FavoriteSection,
             onItemClickListener: (item: FindroidItem) -> Unit,
         ) {
             if (section.id == Constants.FAVORITE_TYPE_MOVIES || section.id == Constants.FAVORITE_TYPE_SHOWS) {
@@ -32,14 +32,14 @@ class FavoritesListAdapter(
         }
     }
 
-    companion object DiffCallback : DiffUtil.ItemCallback<CollectionSection>() {
-        override fun areItemsTheSame(oldItem: CollectionSection, newItem: CollectionSection): Boolean {
+    companion object DiffCallback : DiffUtil.ItemCallback<FavoriteSection>() {
+        override fun areItemsTheSame(oldItem: FavoriteSection, newItem: FavoriteSection): Boolean {
             return oldItem.id == newItem.id
         }
 
         override fun areContentsTheSame(
-            oldItem: CollectionSection,
-            newItem: CollectionSection,
+            oldItem: FavoriteSection,
+            newItem: FavoriteSection,
         ): Boolean {
             return oldItem == newItem
         }

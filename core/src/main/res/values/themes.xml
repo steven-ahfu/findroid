@@ -24,9 +24,6 @@
         <!-- Surface -->
         <item name="android:colorBackground">@color/neutral_50</item>
         <item name="colorSurface">@color/neutral_100</item>
-        <item name="colorSurfaceContainer">?attr/colorSurface</item>
-        <item name="colorSurfaceContainerLow">?attr/colorSurface</item>
-        <item name="colorSurfaceContainerHigh">?attr/colorSurface</item>
 
         <!-- Error -->
         <item name="colorError">@color/red</item>
@@ -46,12 +43,38 @@
         <item name="toolbarStyle">@style/Widget.Material3.Toolbar.Surface</item>
 
         <!-- Navigation bar -->
-        <item name="android:navigationBarColor">?attr/colorSurfaceContainer</item>
+        <item name="android:navigationBarColor">?attr/colorSurface</item>
         <item name="android:windowLightNavigationBar">?attr/isLightTheme</item>
 
         <!-- Extra -->
         <item name="elevationOverlayEnabled">false</item>
         <item name="alertDialogTheme">@style/ThemeOverlay.Material3.MaterialAlertDialog</item>
         <item name="dialogCornerRadius">28dp</item>
+        <item name="preferenceTheme">@style/ThemeOverlay.Findroid.Preference</item>
+<!--        <item name="dolbyColor">#000</item>-->
+
+        <!-- Cast SDK -->
+<!--        <item name="castMiniControllerStyle">@style/CustomCastMiniController</item>-->
+<!--        <item name="castExpandedControllerStyle">@style/CustomCastExpandedController</item>-->
     </style>
+
+<!--    <style name="CustomCastMiniController" parent="CastMiniController">-->
+<!--        <item name="castProgressBarColor">?attr/colorPrimary</item>-->
+<!--    </style>-->
+
+<!--    <style name="CustomCastExpandedController" parent="CastExpandedController">-->
+<!--        <item name="castSeekBarProgressAndThumbColor">?attr/colorPrimary</item>-->
+<!--    </style>-->
+
+    <string-array name="themes">
+        <item>@string/theme_system</item>
+        <item>@string/theme_light</item>
+        <item>@string/theme_dark</item>
+    </string-array>
+
+    <string-array name="themes_value">
+        <item>system</item>
+        <item>light</item>
+        <item>dark</item>
+    </string-array>
 </resources>

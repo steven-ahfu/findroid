@@ -6,13 +6,13 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import dev.jdtech.jellyfin.AppPreferences
 import dev.jdtech.jellyfin.api.JellyfinApi
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.User
 import dev.jdtech.jellyfin.models.toFindroidEpisode
 import dev.jdtech.jellyfin.models.toFindroidMovie
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -27,9 +27,9 @@ class SyncWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         val jellyfinApi = JellyfinApi(
             androidContext = context.applicationContext,
-            requestTimeout = appPreferences.getValue(appPreferences.requestTimeout),
-            connectTimeout = appPreferences.getValue(appPreferences.connectTimeout),
-            socketTimeout = appPreferences.getValue(appPreferences.socketTimeout),
+            requestTimeout = appPreferences.requestTimeout,
+            connectTimeout = appPreferences.connectTimeout,
+            socketTimeout = appPreferences.socketTimeout,
         )
 
         return withContext(Dispatchers.IO) {
@@ -40,10 +40,8 @@ class SyncWorker @AssistedInject constructor(
                 val serverAddress = serverWithAddressesAndUsers.addresses.firstOrNull { it.id == server.currentServerAddressId } ?: continue
                 for (user in serverWithAddressesAndUsers.users) {
                     jellyfinApi.apply {
-                        api.update(
-                            baseUrl = serverAddress.address,
-                            accessToken = user.accessToken,
-                        )
+                        api.baseUrl = serverAddress.address
+                        api.accessToken = user.accessToken
                         userId = user.id
                     }
                     val movies = database.getMoviesByServerId(server.id).map { it.toFindroidMovie(database, user.id) }
@@ -68,16 +66,17 @@ class SyncWorker @AssistedInject constructor(
 
             try {
                 when (userData.played) {
-                    true -> jellyfinApi.playStateApi.markPlayedItem(item.id, user.id)
-                    false -> jellyfinApi.playStateApi.markUnplayedItem(item.id, user.id)
+                    true -> jellyfinApi.playStateApi.markPlayedItem(user.id, item.id)
+                    false -> jellyfinApi.playStateApi.markUnplayedItem(user.id, item.id)
                 }
 
                 when (userData.favorite) {
-                    true -> jellyfinApi.userLibraryApi.markFavoriteItem(item.id, user.id)
-                    false -> jellyfinApi.userLibraryApi.unmarkFavoriteItem(item.id, user.id)
+                    true -> jellyfinApi.userLibraryApi.markFavoriteItem(user.id, item.id)
+                    false -> jellyfinApi.userLibraryApi.unmarkFavoriteItem(user.id, item.id)
                 }
 
                 jellyfinApi.playStateApi.onPlaybackStopped(
+                    userId = user.id,
                     itemId = item.id,
                     positionTicks = userData.playbackPositionTicks,
                 )

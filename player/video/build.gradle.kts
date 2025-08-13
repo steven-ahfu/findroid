@@ -40,7 +40,8 @@ ktlint {
 dependencies {
     implementation(projects.player.core)
     implementation(projects.data)
-    implementation(projects.settings)
+    implementation(projects.preferences)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.media3.exoplayer)
@@ -51,4 +52,5 @@ dependencies {
     implementation(libs.libmpv)
     implementation(libs.material)
     implementation(libs.timber)
+    implementation(libs.playServicesCastFramework)
 }

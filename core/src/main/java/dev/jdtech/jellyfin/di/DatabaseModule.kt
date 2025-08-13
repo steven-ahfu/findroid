@@ -22,7 +22,7 @@ object DatabaseModule {
             ServerDatabase::class.java,
             "servers",
         )
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            .fallbackToDestructiveMigration()
             .allowMainThreadQueries()
             .build()
             .getServerDatabaseDao()

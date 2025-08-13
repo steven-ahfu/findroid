@@ -24,7 +24,6 @@ data class FindroidSeason(
     override val playbackPositionTicks: Long = 0L,
     override val unplayedItemCount: Int?,
     override val images: FindroidImages,
-    override val chapters: List<FindroidChapter>? = null,
 ) : FindroidItem
 
 fun BaseItemDto.toFindroidSeason(
@@ -35,10 +34,10 @@ fun BaseItemDto.toFindroidSeason(
         name = name.orEmpty(),
         originalTitle = originalTitle,
         overview = overview.orEmpty(),
-        played = userData?.played == true,
-        favorite = userData?.isFavorite == true,
+        played = userData?.played ?: false,
+        favorite = userData?.isFavorite ?: false,
         canPlay = playAccess != PlayAccess.NONE,
-        canDownload = canDownload == true,
+        canDownload = canDownload ?: false,
         unplayedItemCount = userData?.unplayedItemCount,
         indexNumber = indexNumber ?: 0,
         sources = emptyList(),

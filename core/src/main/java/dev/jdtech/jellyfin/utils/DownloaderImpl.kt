@@ -7,29 +7,27 @@ import android.os.Environment
 import android.os.StatFs
 import android.text.format.Formatter
 import androidx.core.net.toUri
+import dev.jdtech.jellyfin.AppPreferences
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSource
-import dev.jdtech.jellyfin.models.FindroidSources
-import dev.jdtech.jellyfin.models.FindroidTrickplayInfo
+import dev.jdtech.jellyfin.models.TrickPlayManifest
 import dev.jdtech.jellyfin.models.UiText
 import dev.jdtech.jellyfin.models.toFindroidEpisodeDto
 import dev.jdtech.jellyfin.models.toFindroidMediaStreamDto
 import dev.jdtech.jellyfin.models.toFindroidMovieDto
 import dev.jdtech.jellyfin.models.toFindroidSeasonDto
-import dev.jdtech.jellyfin.models.toFindroidSegmentsDto
 import dev.jdtech.jellyfin.models.toFindroidShowDto
 import dev.jdtech.jellyfin.models.toFindroidSourceDto
-import dev.jdtech.jellyfin.models.toFindroidTrickplayInfoDto
 import dev.jdtech.jellyfin.models.toFindroidUserDataDto
+import dev.jdtech.jellyfin.models.toIntroDto
+import dev.jdtech.jellyfin.models.toTrickPlayManifestDto
 import dev.jdtech.jellyfin.repository.JellyfinRepository
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
 import java.io.File
 import java.util.UUID
 import kotlin.Exception
-import kotlin.math.ceil
 import dev.jdtech.jellyfin.core.R as CoreR
 
 class DownloaderImpl(
@@ -47,9 +45,13 @@ class DownloaderImpl(
     ): Pair<Long, UiText?> {
         try {
             val source = jellyfinRepository.getMediaSources(item.id, true).first { it.id == sourceId }
-            val segments = jellyfinRepository.getSegments(item.id)
-            val trickplayInfo = if (item is FindroidSources) {
-                item.trickplayInfo?.get(sourceId)
+            val intro = jellyfinRepository.getIntroTimestamps(item.id)
+            val trickPlayManifest = jellyfinRepository.getTrickPlayManifest(item.id)
+            val trickPlayData = if (trickPlayManifest != null) {
+                jellyfinRepository.getTrickPlayData(
+                    item.id,
+                    trickPlayManifest.widthResolutions.max(),
+                )
             } else {
                 null
             }
@@ -72,20 +74,20 @@ class DownloaderImpl(
             }
             when (item) {
                 is FindroidMovie -> {
-                    database.insertMovie(item.toFindroidMovieDto(appPreferences.getValue(appPreferences.currentServer)))
+                    database.insertMovie(item.toFindroidMovieDto(appPreferences.currentServer!!))
                     database.insertSource(source.toFindroidSourceDto(item.id, path.path.orEmpty()))
                     database.insertUserData(item.toFindroidUserDataDto(jellyfinRepository.getUserId()))
                     downloadExternalMediaStreams(item, source, storageIndex)
-                    if (trickplayInfo != null) {
-                        downloadTrickplayData(item.id, sourceId, trickplayInfo)
+                    if (intro != null) {
+                        database.insertIntro(intro.toIntroDto(item.id))
                     }
-                    segments.forEach {
-                        database.insertSegment(it.toFindroidSegmentsDto(item.id))
+                    if (trickPlayManifest != null && trickPlayData != null) {
+                        downloadTrickPlay(item, trickPlayManifest, trickPlayData)
                     }
                     val request = DownloadManager.Request(source.path.toUri())
                         .setTitle(item.name)
-                        .setAllowedOverMetered(appPreferences.getValue(appPreferences.downloadOverMobileData))
-                        .setAllowedOverRoaming(appPreferences.getValue(appPreferences.downloadWhenRoaming))
+                        .setAllowedOverMetered(appPreferences.downloadOverMobileData)
+                        .setAllowedOverRoaming(appPreferences.downloadWhenRoaming)
                         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                         .setDestinationUri(path)
                     val downloadId = downloadManager.enqueue(request)
@@ -96,25 +98,25 @@ class DownloaderImpl(
                 is FindroidEpisode -> {
                     database.insertShow(
                         jellyfinRepository.getShow(item.seriesId)
-                            .toFindroidShowDto(appPreferences.getValue(appPreferences.currentServer)),
+                            .toFindroidShowDto(appPreferences.currentServer!!),
                     )
                     database.insertSeason(
                         jellyfinRepository.getSeason(item.seasonId).toFindroidSeasonDto(),
                     )
-                    database.insertEpisode(item.toFindroidEpisodeDto(appPreferences.getValue(appPreferences.currentServer)))
+                    database.insertEpisode(item.toFindroidEpisodeDto(appPreferences.currentServer!!))
                     database.insertSource(source.toFindroidSourceDto(item.id, path.path.orEmpty()))
                     database.insertUserData(item.toFindroidUserDataDto(jellyfinRepository.getUserId()))
                     downloadExternalMediaStreams(item, source, storageIndex)
-                    if (trickplayInfo != null) {
-                        downloadTrickplayData(item.id, sourceId, trickplayInfo)
+                    if (intro != null) {
+                        database.insertIntro(intro.toIntroDto(item.id))
                     }
-                    segments.forEach {
-                        database.insertSegment(it.toFindroidSegmentsDto(item.id))
+                    if (trickPlayManifest != null && trickPlayData != null) {
+                        downloadTrickPlay(item, trickPlayManifest, trickPlayData)
                     }
                     val request = DownloadManager.Request(source.path.toUri())
                         .setTitle(item.name)
-                        .setAllowedOverMetered(appPreferences.getValue(appPreferences.downloadOverMobileData))
-                        .setAllowedOverRoaming(appPreferences.getValue(appPreferences.downloadWhenRoaming))
+                        .setAllowedOverMetered(appPreferences.downloadOverMobileData)
+                        .setAllowedOverRoaming(appPreferences.downloadWhenRoaming)
                         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                         .setDestinationUri(path)
                     val downloadId = downloadManager.enqueue(request)
@@ -171,7 +173,10 @@ class DownloaderImpl(
 
         database.deleteUserData(item.id)
 
-        File(context.filesDir, "trickplay/${item.id}").deleteRecursively()
+        database.deleteIntro(item.id)
+
+        database.deleteTrickPlayManifest(item.id)
+        File(context.filesDir, "trickplay/${item.id}.bif").delete()
     }
 
     override suspend fun getProgress(downloadId: Long?): Pair<Int, Int> {
@@ -219,8 +224,8 @@ class DownloaderImpl(
             database.insertMediaStream(mediaStream.toFindroidMediaStreamDto(id, source.id, streamPath.path.orEmpty()))
             val request = DownloadManager.Request(Uri.parse(mediaStream.path))
                 .setTitle(mediaStream.title)
-                .setAllowedOverMetered(appPreferences.getValue(appPreferences.downloadOverMobileData))
-                .setAllowedOverRoaming(appPreferences.getValue(appPreferences.downloadWhenRoaming))
+                .setAllowedOverMetered(appPreferences.downloadOverMobileData)
+                .setAllowedOverRoaming(appPreferences.downloadWhenRoaming)
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
                 .setDestinationUri(streamPath)
             val downloadId = downloadManager.enqueue(request)
@@ -228,37 +233,14 @@ class DownloaderImpl(
         }
     }
 
-    private suspend fun downloadTrickplayData(
-        itemId: UUID,
-        sourceId: String,
-        trickplayInfo: FindroidTrickplayInfo,
+    private fun downloadTrickPlay(
+        item: FindroidItem,
+        trickPlayManifest: TrickPlayManifest,
+        byteArray: ByteArray,
     ) {
-        val maxIndex = ceil(trickplayInfo.thumbnailCount.toDouble().div(trickplayInfo.tileWidth * trickplayInfo.tileHeight)).toInt()
-        val byteArrays = mutableListOf<ByteArray>()
-        for (i in 0..maxIndex) {
-            jellyfinRepository.getTrickplayData(
-                itemId,
-                trickplayInfo.width,
-                i,
-            )?.let { byteArray ->
-                byteArrays.add(byteArray)
-            }
-        }
-        saveTrickplayData(itemId, sourceId, trickplayInfo, byteArrays)
-    }
-
-    private fun saveTrickplayData(
-        itemId: UUID,
-        sourceId: String,
-        trickplayInfo: FindroidTrickplayInfo,
-        byteArrays: List<ByteArray>,
-    ) {
-        val basePath = "trickplay/$itemId/$sourceId"
-        database.insertTrickplayInfo(trickplayInfo.toFindroidTrickplayInfoDto(sourceId))
-        File(context.filesDir, basePath).mkdirs()
-        for ((i, byteArray) in byteArrays.withIndex()) {
-            val file = File(context.filesDir, "$basePath/$i")
-            file.writeBytes(byteArray)
-        }
+        database.insertTrickPlayManifest(trickPlayManifest.toTrickPlayManifestDto(item.id))
+        File(context.filesDir, "trickplay").mkdirs()
+        val file = File(context.filesDir, "trickplay/${item.id}.bif")
+        file.writeBytes(byteArray)
     }
 }

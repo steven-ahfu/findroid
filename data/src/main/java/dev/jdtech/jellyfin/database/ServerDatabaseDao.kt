@@ -10,17 +10,17 @@ import dev.jdtech.jellyfin.models.FindroidEpisodeDto
 import dev.jdtech.jellyfin.models.FindroidMediaStreamDto
 import dev.jdtech.jellyfin.models.FindroidMovieDto
 import dev.jdtech.jellyfin.models.FindroidSeasonDto
-import dev.jdtech.jellyfin.models.FindroidSegmentDto
 import dev.jdtech.jellyfin.models.FindroidShowDto
 import dev.jdtech.jellyfin.models.FindroidSourceDto
-import dev.jdtech.jellyfin.models.FindroidTrickplayInfoDto
 import dev.jdtech.jellyfin.models.FindroidUserDataDto
+import dev.jdtech.jellyfin.models.IntroDto
 import dev.jdtech.jellyfin.models.Server
 import dev.jdtech.jellyfin.models.ServerAddress
 import dev.jdtech.jellyfin.models.ServerWithAddressAndUser
 import dev.jdtech.jellyfin.models.ServerWithAddresses
 import dev.jdtech.jellyfin.models.ServerWithAddressesAndUsers
 import dev.jdtech.jellyfin.models.ServerWithUsers
+import dev.jdtech.jellyfin.models.TrickPlayManifestDto
 import dev.jdtech.jellyfin.models.User
 import java.util.UUID
 
@@ -48,12 +48,6 @@ interface ServerDatabaseDao {
     @Query("SELECT * FROM servers WHERE id = :id")
     fun getServerWithAddresses(id: String): ServerWithAddresses
 
-    @Query("SELECT * FROM serverAddresses WHERE id = :id")
-    fun getAddress(id: UUID): ServerAddress
-
-    @Query("SELECT * FROM users WHERE serverId = :serverId")
-    fun getUsers(serverId: String): List<User>
-
     @Transaction
     @Query("SELECT * FROM servers WHERE id = :id")
     fun getServerWithUsers(id: String): ServerWithUsers
@@ -65,10 +59,6 @@ interface ServerDatabaseDao {
     @Transaction
     @Query("SELECT * FROM servers WHERE id = :id")
     fun getServerWithAddressAndUser(id: String): ServerWithAddressAndUser?
-
-    @Transaction
-    @Query("SELECT * FROM servers")
-    fun getServersWithAddresses(): List<ServerWithAddresses>
 
     @Query("DELETE FROM servers")
     fun clear()
@@ -157,6 +147,15 @@ interface ServerDatabaseDao {
     @Query("UPDATE userdata SET favorite = :favorite WHERE userId = :userId AND itemId = :itemId")
     fun setFavorite(userId: UUID, itemId: UUID, favorite: Boolean)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertTrickPlayManifest(trickPlayManifestDto: TrickPlayManifestDto)
+
+    @Query("SELECT * FROM trickPlayManifests WHERE itemId = :itemId")
+    fun getTrickPlayManifest(itemId: UUID): TrickPlayManifestDto?
+
+    @Query("DELETE FROM trickPlayManifests WHERE itemId = :itemId")
+    fun deleteTrickPlayManifest(itemId: UUID)
+
     @Query("SELECT * FROM movies ORDER BY name ASC")
     fun getMovies(): List<FindroidMovieDto>
 
@@ -205,7 +204,7 @@ interface ServerDatabaseDao {
     @Query("SELECT * FROM episodes WHERE serverId = :serverId ORDER BY seriesName ASC, parentIndexNumber ASC, indexNumber ASC")
     fun getEpisodesByServerId(serverId: String): List<FindroidEpisodeDto>
 
-    @Query("SELECT episodes.id, episodes.serverId, episodes.seasonId, episodes.seriesId, episodes.name, episodes.seriesName, episodes.overview, episodes.indexNumber, episodes.indexNumberEnd, episodes.parentIndexNumber, episodes.runtimeTicks, episodes.premiereDate, episodes.communityRating, episodes.chapters FROM episodes INNER JOIN userdata ON episodes.id = userdata.itemId WHERE serverId = :serverId AND playbackPositionTicks > 0 ORDER BY episodes.parentIndexNumber ASC, episodes.indexNumber ASC")
+    @Query("SELECT episodes.id, episodes.serverId, episodes.seasonId, episodes.seriesId, episodes.name, episodes.seriesName, episodes.overview, episodes.indexNumber, episodes.indexNumberEnd, episodes.parentIndexNumber, episodes.runtimeTicks, episodes.premiereDate, episodes.communityRating FROM episodes INNER JOIN userdata ON episodes.id = userdata.itemId WHERE serverId = :serverId AND playbackPositionTicks > 0 ORDER BY episodes.parentIndexNumber ASC, episodes.indexNumber ASC")
     fun getEpisodeResumeItems(serverId: String): List<FindroidEpisodeDto>
 
     @Query("DELETE FROM episodes WHERE id = :id")
@@ -215,10 +214,13 @@ interface ServerDatabaseDao {
     fun deleteEpisodesBySeasonId(seasonId: UUID)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun insertSegment(segment: FindroidSegmentDto)
+    fun insertIntro(intro: IntroDto)
 
-    @Query("SELECT * FROM segments WHERE itemId = :itemId")
-    fun getSegments(itemId: UUID): List<FindroidSegmentDto>
+    @Query("SELECT * FROM intros WHERE itemId = :itemId")
+    fun getIntro(itemId: UUID): IntroDto?
+
+    @Query("DELETE FROM intros WHERE itemId = :itemId")
+    fun deleteIntro(itemId: UUID)
 
     @Query("SELECT * FROM seasons")
     fun getSeasons(): List<FindroidSeasonDto>
@@ -268,10 +270,4 @@ interface ServerDatabaseDao {
 
     @Query("SELECT * FROM episodes WHERE serverId = :serverId AND name LIKE '%' || :name || '%'")
     fun searchEpisodes(serverId: String, name: String): List<FindroidEpisodeDto>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun insertTrickplayInfo(trickplayInfoDto: FindroidTrickplayInfoDto)
-
-    @Query("SELECT * FROM trickplayInfos WHERE sourceId = :sourceId")
-    fun getTrickplayInfo(sourceId: String): FindroidTrickplayInfoDto?
 }

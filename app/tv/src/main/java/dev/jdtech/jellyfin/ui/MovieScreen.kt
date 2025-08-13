@@ -1,5 +1,8 @@
 package dev.jdtech.jellyfin.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,14 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -28,7 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,89 +38,98 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Button
+import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
-import dev.jdtech.jellyfin.core.presentation.dummy.dummyMovie
-import dev.jdtech.jellyfin.core.presentation.dummy.dummyVideoMetadata
-import dev.jdtech.jellyfin.core.presentation.theme.Yellow
-import dev.jdtech.jellyfin.film.presentation.movie.MovieAction
-import dev.jdtech.jellyfin.film.presentation.movie.MovieState
-import dev.jdtech.jellyfin.film.presentation.movie.MovieViewModel
-import dev.jdtech.jellyfin.models.PlayerItem
-import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
-import dev.jdtech.jellyfin.presentation.theme.spacings
+import coil.compose.AsyncImage
+import com.ramcosta.composedestinations.annotation.Destination
+import com.ramcosta.composedestinations.navigation.DestinationsNavigator
+import dev.jdtech.jellyfin.destinations.PlayerActivityDestination
+import dev.jdtech.jellyfin.models.AudioChannel
+import dev.jdtech.jellyfin.models.AudioCodec
+import dev.jdtech.jellyfin.models.DisplayProfile
+import dev.jdtech.jellyfin.models.Resolution
+import dev.jdtech.jellyfin.models.VideoMetadata
+import dev.jdtech.jellyfin.ui.dummy.dummyMovie
+import dev.jdtech.jellyfin.ui.theme.FindroidTheme
+import dev.jdtech.jellyfin.ui.theme.Yellow
+import dev.jdtech.jellyfin.ui.theme.spacings
 import dev.jdtech.jellyfin.utils.ObserveAsEvents
-import dev.jdtech.jellyfin.utils.format
+import dev.jdtech.jellyfin.viewmodels.MovieViewModel
 import dev.jdtech.jellyfin.viewmodels.PlayerItemsEvent
 import dev.jdtech.jellyfin.viewmodels.PlayerViewModel
+import org.jellyfin.sdk.model.api.BaseItemPerson
 import java.util.UUID
 import dev.jdtech.jellyfin.core.R as CoreR
 
+@Destination
 @Composable
 fun MovieScreen(
-    movieId: UUID,
-    navigateToPlayer: (items: ArrayList<PlayerItem>) -> Unit,
-    viewModel: MovieViewModel = hiltViewModel(),
+    navigator: DestinationsNavigator,
+    itemId: UUID,
+    movieViewModel: MovieViewModel = hiltViewModel(),
     playerViewModel: PlayerViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-
-    var isLoadingPlayer by remember { mutableStateOf(false) }
-    var isLoadingRestartPlayer by remember { mutableStateOf(false) }
-
-    LaunchedEffect(true) {
-        viewModel.loadMovie(movieId = movieId)
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        movieViewModel.loadData(itemId)
     }
 
     ObserveAsEvents(playerViewModel.eventsChannelFlow) { event ->
         when (event) {
-            is PlayerItemsEvent.PlayerItemsReady -> navigateToPlayer(ArrayList(event.items))
+            is PlayerItemsEvent.PlayerItemsReady -> {
+                navigator.navigate(PlayerActivityDestination(items = ArrayList(event.items)))
+            }
             is PlayerItemsEvent.PlayerItemsError -> Unit
         }
     }
 
+    val delegatedUiState by movieViewModel.uiState.collectAsState()
+
     MovieScreenLayout(
-        state = state,
-        isLoadingPlayer = isLoadingPlayer,
-        isLoadingRestartPlayer = isLoadingRestartPlayer,
-        onAction = { action ->
-            when (action) {
-                is MovieAction.Play -> {
-                    when (action.startFromBeginning) {
-                        true -> isLoadingRestartPlayer = true
-                        false -> isLoadingPlayer = true
-                    }
-                    state.movie?.let { movie ->
-                        playerViewModel.loadPlayerItems(movie, startFromBeginning = action.startFromBeginning)
-                    }
+        uiState = delegatedUiState,
+        onPlayClick = {
+            playerViewModel.loadPlayerItems(movieViewModel.item)
+        },
+        onTrailerClick = { trailerUri ->
+            try {
+                Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(trailerUri),
+                ).also {
+                    context.startActivity(it)
                 }
-                else -> Unit
+            } catch (e: Exception) {
+                Toast.makeText(context, e.localizedMessage, Toast.LENGTH_SHORT).show()
             }
-            viewModel.onAction(action)
+        },
+        onPlayedClick = {
+            movieViewModel.togglePlayed()
+        },
+        onFavoriteClick = {
+            movieViewModel.toggleFavorite()
         },
     )
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun MovieScreenLayout(
-    state: MovieState,
-    isLoadingPlayer: Boolean,
-    isLoadingRestartPlayer: Boolean,
-    onAction: (MovieAction) -> Unit,
+    uiState: MovieViewModel.UiState,
+    onPlayClick: () -> Unit,
+    onTrailerClick: (String) -> Unit,
+    onPlayedClick: () -> Unit,
+    onFavoriteClick: () -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
-    val configuration = LocalConfiguration.current
-    val locale = configuration.locales.get(0)
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        state.movie?.let { movie ->
+    when (uiState) {
+        is MovieViewModel.UiState.Loading -> Text(text = "LOADING")
+        is MovieViewModel.UiState.Normal -> {
+            val item = uiState.item
             var size by remember {
                 mutableStateOf(Size.Zero)
             }
@@ -130,7 +141,7 @@ private fun MovieScreenLayout(
                     },
             ) {
                 AsyncImage(
-                    model = movie.images.backdrop,
+                    model = item.images.backdrop,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -155,11 +166,11 @@ private fun MovieScreenLayout(
                 ) {
                     Spacer(modifier = Modifier.height(112.dp))
                     Text(
-                        text = movie.name,
+                        text = item.name,
                         style = MaterialTheme.typography.displayMedium,
                     )
-                    if (movie.originalTitle != movie.name) {
-                        movie.originalTitle?.let { originalTitle ->
+                    if (item.originalTitle != item.name) {
+                        item.originalTitle?.let { originalTitle ->
                             Text(
                                 text = originalTitle,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -170,23 +181,21 @@ private fun MovieScreenLayout(
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacings.small),
                     ) {
-                        movie.premiereDate?.let { premiereDate ->
-                            Text(
-                                text = premiereDate.format(),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
                         Text(
-                            text = stringResource(CoreR.string.runtime_minutes, movie.runtimeTicks.div(600000000)),
+                            text = uiState.dateString,
                             style = MaterialTheme.typography.labelMedium,
                         )
-                        movie.officialRating?.let {
+                        Text(
+                            text = uiState.runTime,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        item.officialRating?.let {
                             Text(
                                 text = it,
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         }
-                        movie.communityRating?.let {
+                        item.communityRating?.let {
                             Row {
                                 Icon(
                                     painter = painterResource(id = CoreR.drawable.ic_star),
@@ -196,7 +205,7 @@ private fun MovieScreenLayout(
                                 )
                                 Spacer(modifier = Modifier.width(MaterialTheme.spacings.extraSmall))
                                 Text(
-                                    text = String.format(locale, "%.1f", it),
+                                    text = String.format("%.1f", item.communityRating),
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
@@ -204,7 +213,7 @@ private fun MovieScreenLayout(
                     }
                     Spacer(modifier = Modifier.height(MaterialTheme.spacings.medium))
                     Text(
-                        text = movie.overview,
+                        text = item.overview,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
@@ -216,7 +225,7 @@ private fun MovieScreenLayout(
                     ) {
                         Button(
                             onClick = {
-                                onAction(MovieAction.Play(startFromBeginning = false))
+                                onPlayClick()
                             },
                             modifier = Modifier.focusRequester(focusRequester),
                         ) {
@@ -227,10 +236,10 @@ private fun MovieScreenLayout(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(text = stringResource(id = CoreR.string.play))
                         }
-                        movie.trailer?.let { trailerUri ->
+                        item.trailer?.let { trailerUri ->
                             Button(
                                 onClick = {
-                                    onAction(MovieAction.PlayTrailer(trailerUri))
+                                    onTrailerClick(trailerUri)
                                 },
                             ) {
                                 Icon(
@@ -243,35 +252,29 @@ private fun MovieScreenLayout(
                         }
                         Button(
                             onClick = {
-                                when (movie.played) {
-                                    true -> onAction(MovieAction.UnmarkAsPlayed)
-                                    false -> onAction(MovieAction.MarkAsPlayed)
-                                }
+                                onPlayedClick()
                             },
                         ) {
                             Icon(
                                 painter = painterResource(id = CoreR.drawable.ic_check),
                                 contentDescription = null,
-                                tint = if (movie.played) Color.Red else LocalContentColor.current,
+                                tint = if (item.played) Color.Red else LocalContentColor.current,
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = stringResource(id = if (movie.played) CoreR.string.unmark_as_played else CoreR.string.mark_as_played))
+                            Text(text = stringResource(id = if (item.played) CoreR.string.unmark_as_played else CoreR.string.mark_as_played))
                         }
                         Button(
                             onClick = {
-                                when (movie.favorite) {
-                                    true -> onAction(MovieAction.UnmarkAsFavorite)
-                                    false -> onAction(MovieAction.MarkAsFavorite)
-                                }
+                                onFavoriteClick()
                             },
                         ) {
                             Icon(
-                                painter = painterResource(id = if (movie.favorite) CoreR.drawable.ic_heart_filled else CoreR.drawable.ic_heart),
+                                painter = painterResource(id = if (item.favorite) CoreR.drawable.ic_heart_filled else CoreR.drawable.ic_heart),
                                 contentDescription = null,
-                                tint = if (movie.favorite) Color.Red else LocalContentColor.current,
+                                tint = if (item.favorite) Color.Red else LocalContentColor.current,
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = stringResource(id = if (movie.favorite) CoreR.string.remove_from_favorites else CoreR.string.add_to_favorites))
+                            Text(text = stringResource(id = if (item.favorite) CoreR.string.remove_from_favorites else CoreR.string.add_to_favorites))
                         }
                     }
                     Spacer(modifier = Modifier.height(MaterialTheme.spacings.default))
@@ -285,11 +288,11 @@ private fun MovieScreenLayout(
                                 color = Color.White.copy(alpha = .5f),
                             )
                             Text(
-                                text = movie.genres.joinToString(),
+                                text = uiState.genresString,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
-                        state.director?.let { director ->
+                        uiState.director?.let { director ->
                             Column {
                                 Text(
                                     text = stringResource(id = CoreR.string.director),
@@ -297,7 +300,7 @@ private fun MovieScreenLayout(
                                     color = Color.White.copy(alpha = .5f),
                                 )
                                 Text(
-                                    text = director.name,
+                                    text = director.name ?: "Unknown",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
@@ -309,7 +312,7 @@ private fun MovieScreenLayout(
                                 color = Color.White.copy(alpha = .5f),
                             )
                             Text(
-                                text = state.writers.joinToString { it.name },
+                                text = uiState.writersString,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -325,12 +328,9 @@ private fun MovieScreenLayout(
             LaunchedEffect(true) {
                 focusRequester.requestFocus()
             }
-        } ?: run {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .align(Alignment.Center),
-            )
         }
+
+        is MovieViewModel.UiState.Error -> Text(text = uiState.error.toString())
     }
 }
 
@@ -339,13 +339,33 @@ private fun MovieScreenLayout(
 private fun MovieScreenLayoutPreview() {
     FindroidTheme {
         MovieScreenLayout(
-            state = MovieState(
-                movie = dummyMovie,
-                videoMetadata = dummyVideoMetadata,
+            uiState = MovieViewModel.UiState.Normal(
+                item = dummyMovie,
+                actors = emptyList(),
+                director = BaseItemPerson(
+                    id = UUID.randomUUID(),
+                    name = "Robert Rodriguez",
+                ),
+                writers = emptyList(),
+                videoMetadata = VideoMetadata(
+                    resolution = listOf(Resolution.UHD),
+                    displayProfiles = listOf(DisplayProfile.HDR10),
+                    audioChannels = listOf(AudioChannel.CH_5_1),
+                    audioCodecs = listOf(AudioCodec.EAC3),
+                    isAtmos = listOf(false),
+                ),
+                writersString = "James Cameron, Laeta Kalogridis, Yukito Kishiro",
+                genresString = "Action, Science Fiction, Adventure",
+                videoString = "",
+                audioString = "",
+                subtitleString = "",
+                runTime = "121 min",
+                dateString = "2019",
             ),
-            isLoadingPlayer = false,
-            isLoadingRestartPlayer = false,
-            onAction = {},
+            onPlayClick = {},
+            onTrailerClick = {},
+            onPlayedClick = {},
+            onFavoriteClick = {},
         )
     }
 }

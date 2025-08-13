@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Tab
@@ -37,44 +37,34 @@ import androidx.tv.material3.TabDefaults
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.TabRowDefaults
 import androidx.tv.material3.Text
-import dev.jdtech.jellyfin.core.presentation.dummy.dummyServer
-import dev.jdtech.jellyfin.core.presentation.dummy.dummyUser
-import dev.jdtech.jellyfin.models.CollectionType
-import dev.jdtech.jellyfin.models.PlayerItem
+import com.ramcosta.composedestinations.annotation.Destination
+import com.ramcosta.composedestinations.annotation.RootNavGraph
+import com.ramcosta.composedestinations.navigation.DestinationsNavigator
+import com.ramcosta.composedestinations.navigation.EmptyDestinationsNavigator
+import dev.jdtech.jellyfin.destinations.SettingsScreenDestination
 import dev.jdtech.jellyfin.models.User
-import dev.jdtech.jellyfin.presentation.film.HomeScreen
-import dev.jdtech.jellyfin.presentation.film.MediaScreen
-import dev.jdtech.jellyfin.presentation.theme.FindroidTheme
-import dev.jdtech.jellyfin.presentation.theme.spacings
 import dev.jdtech.jellyfin.ui.components.LoadingIndicator
 import dev.jdtech.jellyfin.ui.components.PillBorderIndicator
 import dev.jdtech.jellyfin.ui.components.ProfileButton
+import dev.jdtech.jellyfin.ui.dummy.dummyServer
+import dev.jdtech.jellyfin.ui.dummy.dummyUser
+import dev.jdtech.jellyfin.ui.theme.FindroidTheme
+import dev.jdtech.jellyfin.ui.theme.spacings
 import dev.jdtech.jellyfin.viewmodels.MainViewModel
-import java.util.UUID
 import dev.jdtech.jellyfin.core.R as CoreR
 
+@RootNavGraph(start = true)
+@Destination
 @Composable
 fun MainScreen(
-    navigateToSettings: () -> Unit,
-    navigateToLibrary: (libraryId: UUID, libraryName: String, libraryType: CollectionType) -> Unit,
-    navigateToMovie: (itemId: UUID) -> Unit,
-    navigateToShow: (itemId: UUID) -> Unit,
-    navigateToPlayer: (items: ArrayList<PlayerItem>) -> Unit,
     mainViewModel: MainViewModel = hiltViewModel(),
+    navigator: DestinationsNavigator,
 ) {
     val delegatedUiState by mainViewModel.uiState.collectAsState()
 
-    LaunchedEffect(true) {
-        mainViewModel.loadServerAndUser()
-    }
-
     MainScreenLayout(
         uiState = delegatedUiState,
-        navigateToSettings = navigateToSettings,
-        navigateToLibrary = navigateToLibrary,
-        navigateToMovie = navigateToMovie,
-        navigateToShow = navigateToShow,
-        navigateToPlayer = navigateToPlayer,
+        navigator = navigator,
     )
 }
 
@@ -88,14 +78,11 @@ enum class TabDestination(
     // LiveTV(CoreR.drawable.ic_tv, CoreR.string.live_tv)
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun MainScreenLayout(
     uiState: MainViewModel.UiState,
-    navigateToSettings: () -> Unit,
-    navigateToLibrary: (libraryId: UUID, libraryName: String, libraryType: CollectionType) -> Unit,
-    navigateToMovie: (itemId: UUID) -> Unit,
-    navigateToShow: (itemId: UUID) -> Unit,
-    navigateToPlayer: (items: ArrayList<PlayerItem>) -> Unit,
+    navigator: DestinationsNavigator,
 ) {
     var focusedTabIndex by rememberSaveable { mutableIntStateOf(1) }
     var activeTabIndex by rememberSaveable { mutableIntStateOf(focusedTabIndex) }
@@ -188,25 +175,17 @@ private fun MainScreenLayout(
                 ProfileButton(
                     user = user,
                     onClick = {
-                        navigateToSettings()
+                        navigator.navigate(SettingsScreenDestination())
                     },
                 )
             }
         }
         when (activeTabIndex) {
             1 -> {
-                HomeScreen(
-                    navigateToMovie = navigateToMovie,
-                    navigateToShow = navigateToShow,
-                    navigateToPlayer = navigateToPlayer,
-                    isLoading = { isLoading = it },
-                )
+                HomeScreen(navigator = navigator, isLoading = { isLoading = it })
             }
             2 -> {
-                MediaScreen(
-                    navigateToLibrary = navigateToLibrary,
-                    isLoading = { isLoading = it },
-                )
+                LibrariesScreen(navigator = navigator, isLoading = { isLoading = it })
             }
         }
     }
@@ -218,11 +197,7 @@ private fun MainScreenLayoutPreview() {
     FindroidTheme {
         MainScreenLayout(
             uiState = MainViewModel.UiState.Normal(server = dummyServer, user = dummyUser),
-            navigateToSettings = {},
-            navigateToLibrary = { _, _, _ -> },
-            navigateToMovie = {},
-            navigateToShow = {},
-            navigateToPlayer = {},
+            navigator = EmptyDestinationsNavigator,
         )
     }
 }

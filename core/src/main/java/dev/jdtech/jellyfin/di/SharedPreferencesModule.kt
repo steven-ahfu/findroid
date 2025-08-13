@@ -2,6 +2,7 @@ package dev.jdtech.jellyfin.di
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.preference.PreferenceManager
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -15,6 +16,6 @@ object SharedPreferencesModule {
     @Singleton
     @Provides
     fun provideSharedPreferences(@ApplicationContext application: Context): SharedPreferences {
-        return application.getSharedPreferences(application.packageName + "_preferences", Context.MODE_PRIVATE)
+        return PreferenceManager.getDefaultSharedPreferences(application)
     }
 }

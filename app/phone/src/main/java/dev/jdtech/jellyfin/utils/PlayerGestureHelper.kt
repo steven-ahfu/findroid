@@ -2,7 +2,6 @@ package dev.jdtech.jellyfin.utils
 
 import android.annotation.SuppressLint
 import android.content.res.Resources
-import android.graphics.Bitmap
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -20,18 +19,11 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import coil3.load
-import coil3.request.crossfade
-import coil3.request.transformations
-import coil3.transform.RoundedCornersTransformation
+import dev.jdtech.jellyfin.AppPreferences
+import dev.jdtech.jellyfin.Constants
 import dev.jdtech.jellyfin.PlayerActivity
-import dev.jdtech.jellyfin.core.Constants
 import dev.jdtech.jellyfin.isControlsLocked
-import dev.jdtech.jellyfin.models.PlayerChapter
-import dev.jdtech.jellyfin.models.Trickplay
 import dev.jdtech.jellyfin.mpv.MPVPlayer
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
-import kotlinx.coroutines.Dispatchers
 import timber.log.Timber
 import kotlin.math.abs
 
@@ -45,7 +37,7 @@ class PlayerGestureHelper(
      * Tracks whether video content should fill the screen, cutting off unwanted content on the sides.
      * Useful on wide-screen phones to remove black bars from some movies.
      */
-    var isZoomEnabled = false
+    private var isZoomEnabled = false
 
     /**
      * Tracks a value during a swipe gesture (between multiple onScroll calls).
@@ -69,12 +61,6 @@ class PlayerGestureHelper(
     private val screenWidth = Resources.getSystem().displayMetrics.widthPixels
     private val screenHeight = Resources.getSystem().displayMetrics.heightPixels
 
-    var currentTrickplay: Trickplay? = null
-    private val trickplayRoundedCorners = RoundedCornersTransformation(10f)
-    private var currentTrickplayBitmap: Bitmap? = null
-
-    private var currentNumberOfPointers: Int = 0
-
     private val tapGestureDetector = GestureDetector(
         playerView.context,
         object : GestureDetector.SimpleOnGestureListener() {
@@ -86,19 +72,15 @@ class PlayerGestureHelper(
                 return true
             }
 
+            @SuppressLint("SetTextI18n")
             override fun onLongPress(e: MotionEvent) {
-                // Disables long press gesture if view is locked
-                if (isControlsLocked) return
-
-                // Stop long press gesture when more than 1 pointer
-                if (currentNumberOfPointers > 1) return
-
-                // This is a temporary solution for chapter skipping.
-                // TODO: Remove this after implementing #636
-                if (appPreferences.getValue(appPreferences.playerGesturesChapterSkip)) {
-                    handleChapterSkip(e)
-                } else {
-                    enableSpeedIncrease()
+                playerView.player?.let {
+                    if (it.isPlaying) {
+                        lastPlaybackSpeed = it.playbackParameters.speed
+                        it.setPlaybackSpeed(playbackSpeedIncrease)
+                        activity.binding.gestureSpeedText.text = playbackSpeedIncrease.toString() + "x"
+                        activity.binding.gestureSpeedLayout.visibility = View.VISIBLE
+                    }
                 }
             }
 
@@ -133,65 +115,16 @@ class PlayerGestureHelper(
         },
     )
 
-    @SuppressLint("SetTextI18n")
-    private fun enableSpeedIncrease() {
-        playerView.player?.let {
-            if (it.isPlaying) {
-                lastPlaybackSpeed = it.playbackParameters.speed
-                it.setPlaybackSpeed(playbackSpeedIncrease)
-                activity.binding.gestureSpeedText.text = playbackSpeedIncrease.toString() + "x"
-                activity.binding.gestureSpeedLayout.visibility = View.VISIBLE
-            }
-        }
-    }
-
-    private fun handleChapterSkip(e: MotionEvent) {
-        if (isControlsLocked) {
-            return
-        }
-
-        val viewWidth = playerView.measuredWidth
-        val areaWidth = viewWidth / 5 // Divide the view into 5 parts: 2:1:2
-
-        // Define the areas and their boundaries
-        val leftmostAreaStart = 0
-        val middleAreaStart = areaWidth * 2
-        val rightmostAreaStart = middleAreaStart + areaWidth
-
-        when (e.x.toInt()) {
-            in leftmostAreaStart until middleAreaStart -> {
-                activity.viewModel.seekToPreviousChapter()?.let { chapter ->
-                    displayChapter(chapter)
-                }
-            }
-            in rightmostAreaStart until viewWidth -> {
-                if (activity.viewModel.isLastChapter() == true) {
-                    playerView.player?.seekToNextMediaItem()
-                    return
-                }
-                activity.viewModel.seekToNextChapter()?.let { chapter ->
-                    displayChapter(chapter)
-                }
-            }
-            else -> return
-        }
-    }
-
-    private fun displayChapter(chapter: PlayerChapter) {
-        activity.binding.progressScrubberLayout.visibility = View.VISIBLE
-        activity.binding.progressScrubberText.text = chapter.name ?: ""
-    }
-
     private fun fastForward() {
         val currentPosition = playerView.player?.currentPosition ?: 0
-        val fastForwardPosition = currentPosition + appPreferences.getValue(appPreferences.playerSeekForwardInc)
+        val fastForwardPosition = currentPosition + appPreferences.playerSeekForwardIncrement
         seekTo(fastForwardPosition)
         animateRipple(activity.binding.imageFfwdAnimationRipple)
     }
 
     private fun rewind() {
         val currentPosition = playerView.player?.currentPosition ?: 0
-        val rewindPosition = currentPosition - appPreferences.getValue(appPreferences.playerSeekBackInc)
+        val rewindPosition = currentPosition - appPreferences.playerSeekBackIncrement
         seekTo(rewindPosition.coerceAtLeast(0))
         animateRipple(activity.binding.imageRewindAnimationRipple)
     }
@@ -276,16 +209,6 @@ class PlayerGestureHelper(
                         activity.binding.progressScrubberLayout.visibility = View.VISIBLE
                         activity.binding.progressScrubberText.text = "${longToTimestamp(difference)} [${longToTimestamp(newPos, true)}]"
                         swipeGestureValueTrackerProgress = newPos
-
-                        if (appPreferences.getValue(appPreferences.playerGesturesSeekTrickplay)) {
-                            if (currentTrickplay != null) {
-                                activity.binding.progressScrubberTrickplay.visibility = View.VISIBLE
-                                updateTrickplayImage(newPos)
-                            } else {
-                                activity.binding.progressScrubberTrickplay.visibility = View.GONE
-                            }
-                        }
-
                         swipeGestureProgressOpen = true
                         true
                     } else {
@@ -384,8 +307,8 @@ class PlayerGestureHelper(
 
     private val hideGestureBrightnessIndicatorOverlayAction = Runnable {
         activity.binding.gestureBrightnessLayout.visibility = View.GONE
-        if (appPreferences.getValue(appPreferences.playerGesturesBrightnessRemember)) {
-            appPreferences.setValue(appPreferences.playerBrightness, activity.window.attributes.screenBrightness)
+        if (appPreferences.playerBrightnessRemember) {
+            appPreferences.playerBrightness = activity.window.attributes.screenBrightness
         }
     }
 
@@ -407,8 +330,8 @@ class PlayerGestureHelper(
                 lastScaleEvent = SystemClock.elapsedRealtime()
                 val scaleFactor = detector.scaleFactor
                 if (abs(scaleFactor - Constants.ZOOM_SCALE_BASE) > Constants.ZOOM_SCALE_THRESHOLD) {
-                    val enableZoom = scaleFactor > 1
-                    updateZoomMode(enableZoom)
+                    isZoomEnabled = scaleFactor > 1
+                    updateZoomMode(isZoomEnabled)
                 }
                 return true
             }
@@ -417,17 +340,16 @@ class PlayerGestureHelper(
         },
     ).apply { isQuickScaleEnabled = false }
 
-    fun updateZoomMode(enabled: Boolean) {
+    private fun updateZoomMode(enabled: Boolean) {
         if (playerView.player is MPVPlayer) {
             (playerView.player as MPVPlayer).updateZoomMode(enabled)
         } else {
             playerView.resizeMode = if (enabled) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
-        isZoomEnabled = enabled
     }
 
     private fun releaseAction(event: MotionEvent) {
-        if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) {
+        if (event.action == MotionEvent.ACTION_UP) {
             activity.binding.gestureVolumeLayout.apply {
                 if (visibility == View.VISIBLE) {
                     removeCallbacks(hideGestureVolumeIndicatorOverlayAction)
@@ -454,7 +376,6 @@ class PlayerGestureHelper(
                     swipeGestureValueTrackerProgress = -1L
                 }
             }
-            currentNumberOfPointers = 0
         }
         if (lastPlaybackSpeed > 0 && (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL)) {
             playerView.player?.setPlaybackSpeed(lastPlaybackSpeed)
@@ -492,44 +413,22 @@ class PlayerGestureHelper(
         return false
     }
 
-    fun updateTrickplayImage(position: Long) {
-        try {
-            val trickplay = currentTrickplay ?: return
-            val bitmap = trickplay.images[position.div(trickplay.interval).toInt()]
-
-            if (currentTrickplayBitmap != bitmap) {
-                activity.binding.progressScrubberTrickplay.load(bitmap) {
-                    coroutineContext(Dispatchers.Main.immediate)
-                    crossfade(false)
-                    transformations(trickplayRoundedCorners)
-                }
-                currentTrickplayBitmap = bitmap
-            }
-        } catch (e: Exception) {
-            activity.binding.progressScrubberTrickplay.visibility = View.GONE
-            Timber.d(e)
-        }
-    }
-
     init {
-        if (appPreferences.getValue(appPreferences.playerGesturesBrightnessRemember)) {
-            activity.window.attributes.screenBrightness = appPreferences.getValue(appPreferences.playerBrightness)
+        if (appPreferences.playerBrightnessRemember) {
+            activity.window.attributes.screenBrightness = appPreferences.playerBrightness
         }
-
-        updateZoomMode(appPreferences.getValue(appPreferences.playerGesturesStartMaximized))
 
         @Suppress("ClickableViewAccessibility")
         playerView.setOnTouchListener { _, event ->
             if (playerView.useController) {
-                currentNumberOfPointers = event.pointerCount
                 when (event.pointerCount) {
                     1 -> {
                         tapGestureDetector.onTouchEvent(event)
-                        if (appPreferences.getValue(appPreferences.playerGesturesVB)) vbGestureDetector.onTouchEvent(event)
-                        if (appPreferences.getValue(appPreferences.playerGesturesSeek)) seekGestureDetector.onTouchEvent(event)
+                        if (appPreferences.playerGesturesVB) vbGestureDetector.onTouchEvent(event)
+                        if (appPreferences.playerGesturesSeek) seekGestureDetector.onTouchEvent(event)
                     }
                     2 -> {
-                        if (appPreferences.getValue(appPreferences.playerGesturesZoom)) zoomGestureDetector.onTouchEvent(event)
+                        if (appPreferences.playerGesturesZoom) zoomGestureDetector.onTouchEvent(event)
                     }
                 }
             }

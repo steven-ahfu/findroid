@@ -6,8 +6,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
-import coil3.compose.AsyncImage
+import coil.compose.AsyncImage
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
@@ -16,6 +17,7 @@ enum class Direction {
     HORIZONTAL, VERTICAL
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ItemPoster(
     item: FindroidItem,

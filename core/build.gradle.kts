@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose.compiler)
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.ksp)
     alias(libs.plugins.androidx.navigation.safeargs)
@@ -30,6 +29,8 @@ android {
     flavorDimensions += "variant"
     productFlavors {
         register("libre")
+        register("huawei")
+        register("chromecast")
     }
 
     compileOptions {
@@ -39,6 +40,10 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    composeOptions {
+        kotlinCompilerExtensionVersion = Versions.composeCompiler
     }
 }
 
@@ -50,15 +55,19 @@ ktlint {
 
 dependencies {
     implementation(projects.data)
+    implementation(projects.preferences)
     implementation(projects.player.core)
-    implementation(projects.settings)
+    implementation(libs.androidx.activity)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.core)
     implementation(libs.androidx.hilt.work)
     ksp(libs.androidx.hilt.compiler)
+    implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.navigation.fragment)
     implementation(libs.androidx.paging)
+    implementation(libs.androidx.preference)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.work)
     implementation(libs.hilt.android)

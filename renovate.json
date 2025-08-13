@@ -1,20 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "labels": [
-    "dependencies"
-  ],
+  "labels": ["dependencies"],
   "extends": [
-    "config:recommended",
+    "config:base",
     "schedule:weekly",
     ":semanticCommits"
-  ],
-  "packageRules": [
-    {
-      "groupName": "kotlin",
-      "matchPackageNames": [
-        "/org.jetbrains.kotlin.*/",
-        "/com.google.devtools.ksp/"
-      ]
-    }
   ]
 }

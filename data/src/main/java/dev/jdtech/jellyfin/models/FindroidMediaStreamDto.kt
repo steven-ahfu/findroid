@@ -39,7 +39,7 @@ fun FindroidMediaStream.toFindroidMediaStreamDto(id: UUID, sourceId: String, pat
         isExternal = isExternal,
         path = path,
         channelLayout = channelLayout,
-        videoRangeType = videoRangeType?.name,
+        videoRangeType = videoRangeType,
         height = height,
         width = width,
         videoDoViTitle = videoDoViTitle,

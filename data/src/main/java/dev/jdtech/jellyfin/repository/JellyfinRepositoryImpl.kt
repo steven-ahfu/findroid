@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import dev.jdtech.jellyfin.AppPreferences
 import dev.jdtech.jellyfin.api.JellyfinApi
 import dev.jdtech.jellyfin.database.ServerDatabaseDao
 import dev.jdtech.jellyfin.models.FindroidCollection
@@ -11,21 +12,22 @@ import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSeason
-import dev.jdtech.jellyfin.models.FindroidSegment
-import dev.jdtech.jellyfin.models.FindroidSegmentType
 import dev.jdtech.jellyfin.models.FindroidShow
 import dev.jdtech.jellyfin.models.FindroidSource
+import dev.jdtech.jellyfin.models.Intro
 import dev.jdtech.jellyfin.models.SortBy
+import dev.jdtech.jellyfin.models.TrickPlayManifest
 import dev.jdtech.jellyfin.models.toFindroidCollection
 import dev.jdtech.jellyfin.models.toFindroidEpisode
 import dev.jdtech.jellyfin.models.toFindroidItem
 import dev.jdtech.jellyfin.models.toFindroidMovie
 import dev.jdtech.jellyfin.models.toFindroidSeason
-import dev.jdtech.jellyfin.models.toFindroidSegment
 import dev.jdtech.jellyfin.models.toFindroidShow
 import dev.jdtech.jellyfin.models.toFindroidSource
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
-import io.ktor.util.toByteArray
+import dev.jdtech.jellyfin.models.toIntro
+import dev.jdtech.jellyfin.models.toTrickPlayManifest
+import io.ktor.util.cio.toByteArray
+import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -34,11 +36,11 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.DeviceOptionsDto
 import org.jellyfin.sdk.model.api.DeviceProfile
+import org.jellyfin.sdk.model.api.DirectPlayProfile
+import org.jellyfin.sdk.model.api.DlnaProfileType
 import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
-import org.jellyfin.sdk.model.api.ItemSortBy
-import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.PlaybackInfoDto
 import org.jellyfin.sdk.model.api.PublicSystemInfo
 import org.jellyfin.sdk.model.api.SortOrder
@@ -60,42 +62,42 @@ class JellyfinRepositoryImpl(
     }
 
     override suspend fun getUserViews(): List<BaseItemDto> = withContext(Dispatchers.IO) {
-        jellyfinApi.viewsApi.getUserViews(jellyfinApi.userId!!).content.items
+        jellyfinApi.viewsApi.getUserViews(jellyfinApi.userId!!).content.items.orEmpty()
     }
 
     override suspend fun getItem(itemId: UUID): BaseItemDto = withContext(Dispatchers.IO) {
-        jellyfinApi.userLibraryApi.getItem(itemId, jellyfinApi.userId!!).content
+        jellyfinApi.userLibraryApi.getItem(jellyfinApi.userId!!, itemId).content
     }
 
     override suspend fun getEpisode(itemId: UUID): FindroidEpisode =
         withContext(Dispatchers.IO) {
             jellyfinApi.userLibraryApi.getItem(
-                itemId,
                 jellyfinApi.userId!!,
+                itemId,
             ).content.toFindroidEpisode(this@JellyfinRepositoryImpl, database)!!
         }
 
     override suspend fun getMovie(itemId: UUID): FindroidMovie =
         withContext(Dispatchers.IO) {
             jellyfinApi.userLibraryApi.getItem(
-                itemId,
                 jellyfinApi.userId!!,
+                itemId,
             ).content.toFindroidMovie(this@JellyfinRepositoryImpl, database)
         }
 
     override suspend fun getShow(itemId: UUID): FindroidShow =
         withContext(Dispatchers.IO) {
             jellyfinApi.userLibraryApi.getItem(
-                itemId,
                 jellyfinApi.userId!!,
+                itemId,
             ).content.toFindroidShow(this@JellyfinRepositoryImpl)
         }
 
     override suspend fun getSeason(itemId: UUID): FindroidSeason =
         withContext(Dispatchers.IO) {
             jellyfinApi.userLibraryApi.getItem(
-                itemId,
                 jellyfinApi.userId!!,
+                itemId,
             ).content.toFindroidSeason(this@JellyfinRepositoryImpl)
         }
 
@@ -104,6 +106,7 @@ class JellyfinRepositoryImpl(
             jellyfinApi.itemsApi.getItems(
                 jellyfinApi.userId!!,
             ).content.items
+                .orEmpty()
                 .mapNotNull { it.toFindroidCollection(this@JellyfinRepositoryImpl) }
         }
 
@@ -122,11 +125,12 @@ class JellyfinRepositoryImpl(
                 parentId = parentId,
                 includeItemTypes = includeTypes,
                 recursive = recursive,
-                sortBy = listOf(ItemSortBy.fromName(sortBy.sortString)),
+                sortBy = listOf(sortBy.sortString),
                 sortOrder = listOf(sortOrder),
                 startIndex = startIndex,
                 limit = limit,
             ).content.items
+                .orEmpty()
                 .mapNotNull { it.toFindroidItem(this@JellyfinRepositoryImpl, database) }
         }
 
@@ -140,6 +144,7 @@ class JellyfinRepositoryImpl(
         return Pager(
             config = PagingConfig(
                 pageSize = 10,
+                maxSize = 100,
                 enablePlaceholders = false,
             ),
             pagingSourceFactory = {
@@ -166,6 +171,7 @@ class JellyfinRepositoryImpl(
             includeItemTypes = includeTypes,
             recursive = recursive,
         ).content.items
+            .orEmpty()
             .mapNotNull {
                 it.toFindroidItem(this@JellyfinRepositoryImpl, database)
             }
@@ -183,6 +189,7 @@ class JellyfinRepositoryImpl(
                 ),
                 recursive = true,
             ).content.items
+                .orEmpty()
                 .mapNotNull { it.toFindroidItem(this@JellyfinRepositoryImpl, database) }
         }
 
@@ -198,29 +205,17 @@ class JellyfinRepositoryImpl(
                 ),
                 recursive = true,
             ).content.items
+                .orEmpty()
                 .mapNotNull { it.toFindroidItem(this@JellyfinRepositoryImpl, database) }
         }
-
-    override suspend fun getSuggestions(): List<FindroidItem> {
-        val items = withContext(Dispatchers.IO) {
-            jellyfinApi.suggestionsApi.getSuggestions(
-                jellyfinApi.userId!!,
-                limit = 6,
-                type = listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
-            ).content.items
-        }
-        return items.mapNotNull {
-            it.toFindroidItem(this, database)
-        }
-    }
 
     override suspend fun getResumeItems(): List<FindroidItem> {
         val items = withContext(Dispatchers.IO) {
             jellyfinApi.itemsApi.getResumeItems(
                 jellyfinApi.userId!!,
-                limit = 12,
+                limit = 6,
                 includeItemTypes = listOf(BaseItemKind.MOVIE, BaseItemKind.EPISODE),
-            ).content.items
+            ).content.items.orEmpty()
         }
         return items.mapNotNull {
             it.toFindroidItem(this, database)
@@ -232,7 +227,7 @@ class JellyfinRepositoryImpl(
             jellyfinApi.userLibraryApi.getLatestMedia(
                 jellyfinApi.userId!!,
                 parentId = parentId,
-                limit = 16,
+                limit = 12,
             ).content
         }
         return items.mapNotNull {
@@ -244,6 +239,7 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             if (!offline) {
                 jellyfinApi.showsApi.getSeasons(seriesId, jellyfinApi.userId!!).content.items
+                    .orEmpty()
                     .map { it.toFindroidSeason(this@JellyfinRepositoryImpl) }
             } else {
                 database.getSeasonsByShowId(seriesId).map { it.toFindroidSeason(database, jellyfinApi.userId!!) }
@@ -254,10 +250,10 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             jellyfinApi.showsApi.getNextUp(
                 jellyfinApi.userId!!,
-                limit = 24,
-                seriesId = seriesId,
-                enableResumable = false,
+                limit = 9,
+                seriesId = seriesId?.toString(),
             ).content.items
+                .orEmpty()
                 .mapNotNull { it.toFindroidEpisode(this@JellyfinRepositoryImpl) }
         }
 
@@ -279,6 +275,7 @@ class JellyfinRepositoryImpl(
                     startItemId = startItemId,
                     limit = limit,
                 ).content.items
+                    .orEmpty()
                     .mapNotNull { it.toFindroidEpisode(this@JellyfinRepositoryImpl, database) }
             } else {
                 database.getEpisodesBySeasonId(seasonId).map { it.toFindroidEpisode(database, jellyfinApi.userId!!) }
@@ -299,12 +296,29 @@ class JellyfinRepositoryImpl(
                             maxStreamingBitrate = 1_000_000_000,
                             codecProfiles = emptyList(),
                             containerProfiles = emptyList(),
-                            directPlayProfiles = emptyList(),
+                            directPlayProfiles = listOf(
+                                DirectPlayProfile(type = DlnaProfileType.VIDEO),
+                                DirectPlayProfile(type = DlnaProfileType.AUDIO),
+                            ),
                             transcodingProfiles = emptyList(),
+                            responseProfiles = emptyList(),
                             subtitleProfiles = listOf(
                                 SubtitleProfile("srt", SubtitleDeliveryMethod.EXTERNAL),
+                                SubtitleProfile("vtt", SubtitleDeliveryMethod.EXTERNAL),
                                 SubtitleProfile("ass", SubtitleDeliveryMethod.EXTERNAL),
                             ),
+                            xmlRootAttributes = emptyList(),
+                            supportedMediaTypes = "",
+                            enableAlbumArtInDidl = false,
+                            enableMsMediaReceiverRegistrar = false,
+                            enableSingleAlbumArtLimit = false,
+                            enableSingleSubtitleLimit = false,
+                            ignoreTranscodeByteRangeRequests = false,
+                            maxAlbumArtHeight = 1_000_000_000,
+                            maxAlbumArtWidth = 1_000_000_000,
+                            requiresPlainFolders = false,
+                            requiresPlainVideoItems = false,
+                            timelineOffsetSeconds = 0,
                         ),
                         maxStreamingBitrate = 1_000_000_000,
                     ),
@@ -336,50 +350,69 @@ class JellyfinRepositoryImpl(
             }
         }
 
-    override suspend fun getSegments(itemId: UUID): List<FindroidSegment> =
+    override suspend fun getIntroTimestamps(itemId: UUID): Intro? =
         withContext(Dispatchers.IO) {
-            val segments = database.getSegments(itemId).map { it.toFindroidSegment() }
+            val intro = database.getIntro(itemId)?.toIntro()
 
-            if (segments.isNotEmpty()) {
-                return@withContext segments
+            if (intro != null) {
+                return@withContext intro
             }
 
-            // https://github.com/jumoog/intro-skipper/blob/master/docs/api.md
+            // https://github.com/ConfusedPolarBear/intro-skipper/blob/master/docs/api.md
+            val pathParameters = mutableMapOf<String, UUID>()
+            pathParameters["itemId"] = itemId
+
             try {
-                val segmentsMap = jellyfinApi.api.get<Map<String, FindroidSegment>>(
-                    pathTemplate = "/Episode/{itemId}/IntroSkipperSegments",
-                    pathParameters = mapOf("itemId" to itemId),
+                return@withContext jellyfinApi.api.get<Intro>(
+                    "/Episode/{itemId}/IntroTimestamps/v1",
+                    pathParameters,
                 ).content
-
-                for ((type, segment) in segmentsMap) {
-                    segment.type = when (type) {
-                        "Introduction" -> FindroidSegmentType.INTRO
-                        "Credits" -> FindroidSegmentType.CREDITS
-                        else -> FindroidSegmentType.UNKNOWN
-                    }
-                }
-
-                Timber.tag("SegmentInfo").d("segments: %s", segmentsMap.values)
-
-                return@withContext segmentsMap.values.toList()
             } catch (e: Exception) {
-                Timber.e(e)
-                return@withContext emptyList()
+                return@withContext null
             }
         }
 
-    override suspend fun getTrickplayData(itemId: UUID, width: Int, index: Int): ByteArray? =
+    override suspend fun getTrickPlayManifest(itemId: UUID): TrickPlayManifest? =
         withContext(Dispatchers.IO) {
-            try {
-                try {
-                    val sources = File(context.filesDir, "trickplay/$itemId").listFiles()
-                    if (sources != null) {
-                        return@withContext File(sources.first(), index.toString()).readBytes()
-                    }
-                } catch (_: Exception) { }
+            val trickPlayManifest = database.getTrickPlayManifest(itemId)
+            if (trickPlayManifest != null) {
+                return@withContext trickPlayManifest.toTrickPlayManifest()
+            }
+            // https://github.com/nicknsy/jellyscrub/blob/main/Nick.Plugin.Jellyscrub/Api/TrickplayController.cs
+            val pathParameters = mutableMapOf<String, UUID>()
+            pathParameters["itemId"] = itemId
 
-                return@withContext jellyfinApi.trickplayApi.getTrickplayTileImage(itemId, width, index).content.toByteArray()
-            } catch (_: Exception) {
+            try {
+                return@withContext jellyfinApi.api.get<TrickPlayManifest>(
+                    "/Trickplay/{itemId}/GetManifest",
+                    pathParameters,
+                ).content
+            } catch (e: Exception) {
+                return@withContext null
+            }
+        }
+
+    override suspend fun getTrickPlayData(itemId: UUID, width: Int): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val trickPlayManifest = database.getTrickPlayManifest(itemId)
+            if (trickPlayManifest != null) {
+                return@withContext File(
+                    context.filesDir,
+                    "trickplay/$itemId.bif",
+                ).readBytes()
+            }
+
+            // https://github.com/nicknsy/jellyscrub/blob/main/Nick.Plugin.Jellyscrub/Api/TrickplayController.cs
+            val pathParameters = mutableMapOf<String, Any>()
+            pathParameters["itemId"] = itemId
+            pathParameters["width"] = width
+
+            try {
+                return@withContext jellyfinApi.api.get<ByteReadChannel>(
+                    "/Trickplay/{itemId}/{width}/GetBIF",
+                    pathParameters,
+                ).content.toByteArray()
+            } catch (e: Exception) {
                 return@withContext null
             }
         }
@@ -388,7 +421,7 @@ class JellyfinRepositoryImpl(
         Timber.d("Sending capabilities")
         withContext(Dispatchers.IO) {
             jellyfinApi.sessionApi.postCapabilities(
-                playableMediaTypes = listOf(MediaType.VIDEO),
+                playableMediaTypes = listOf("Video"),
                 supportedCommands = listOf(
                     GeneralCommandType.VOLUME_UP,
                     GeneralCommandType.VOLUME_DOWN,
@@ -412,7 +445,7 @@ class JellyfinRepositoryImpl(
     override suspend fun postPlaybackStart(itemId: UUID) {
         Timber.d("Sending start $itemId")
         withContext(Dispatchers.IO) {
-            jellyfinApi.playStateApi.onPlaybackStart(itemId)
+            jellyfinApi.playStateApi.onPlaybackStart(jellyfinApi.userId!!, itemId)
         }
     }
 
@@ -439,10 +472,11 @@ class JellyfinRepositoryImpl(
             }
             try {
                 jellyfinApi.playStateApi.onPlaybackStopped(
+                    jellyfinApi.userId!!,
                     itemId,
                     positionTicks = positionTicks,
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
@@ -458,11 +492,12 @@ class JellyfinRepositoryImpl(
             database.setPlaybackPositionTicks(itemId, jellyfinApi.userId!!, positionTicks)
             try {
                 jellyfinApi.playStateApi.onPlaybackProgress(
+                    jellyfinApi.userId!!,
                     itemId,
                     positionTicks = positionTicks,
                     isPaused = isPaused,
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
@@ -472,8 +507,8 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             database.setFavorite(jellyfinApi.userId!!, itemId, true)
             try {
-                jellyfinApi.userLibraryApi.markFavoriteItem(itemId)
-            } catch (_: Exception) {
+                jellyfinApi.userLibraryApi.markFavoriteItem(jellyfinApi.userId!!, itemId)
+            } catch (e: Exception) {
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
@@ -483,8 +518,8 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             database.setFavorite(jellyfinApi.userId!!, itemId, false)
             try {
-                jellyfinApi.userLibraryApi.unmarkFavoriteItem(itemId)
-            } catch (_: Exception) {
+                jellyfinApi.userLibraryApi.unmarkFavoriteItem(jellyfinApi.userId!!, itemId)
+            } catch (e: Exception) {
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
@@ -494,8 +529,8 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             database.setPlayed(jellyfinApi.userId!!, itemId, true)
             try {
-                jellyfinApi.playStateApi.markPlayedItem(itemId)
-            } catch (_: Exception) {
+                jellyfinApi.playStateApi.markPlayedItem(jellyfinApi.userId!!, itemId)
+            } catch (e: Exception) {
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
@@ -505,8 +540,8 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             database.setPlayed(jellyfinApi.userId!!, itemId, false)
             try {
-                jellyfinApi.playStateApi.markUnplayedItem(itemId)
-            } catch (_: Exception) {
+                jellyfinApi.playStateApi.markUnplayedItem(jellyfinApi.userId!!, itemId)
+            } catch (e: Exception) {
                 database.setUserDataToBeSynced(jellyfinApi.userId!!, itemId, true)
             }
         }
@@ -533,11 +568,11 @@ class JellyfinRepositoryImpl(
         withContext(Dispatchers.IO) {
             val items = mutableListOf<FindroidItem>()
             items.addAll(
-                database.getMoviesByServerId(appPreferences.getValue(appPreferences.currentServer)!!)
+                database.getMoviesByServerId(appPreferences.currentServer!!)
                     .map { it.toFindroidMovie(database, jellyfinApi.userId!!) },
             )
             items.addAll(
-                database.getShowsByServerId(appPreferences.getValue(appPreferences.currentServer)!!)
+                database.getShowsByServerId(appPreferences.currentServer!!)
                     .map { it.toFindroidShow(database, jellyfinApi.userId!!) },
             )
             items

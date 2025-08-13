@@ -28,12 +28,9 @@ data class FindroidEpisode(
     val seriesId: UUID,
     val seasonId: UUID,
     val communityRating: Float?,
-    val people: List<FindroidPerson>,
     override val unplayedItemCount: Int? = null,
     val missing: Boolean = false,
     override val images: FindroidImages,
-    override val chapters: List<FindroidChapter>?,
-    override val trickplayInfo: Map<String, FindroidTrickplayInfo>?,
 ) : FindroidItem, FindroidSources
 
 suspend fun BaseItemDto.toFindroidEpisode(
@@ -55,10 +52,10 @@ suspend fun BaseItemDto.toFindroidEpisode(
             indexNumberEnd = indexNumberEnd,
             parentIndexNumber = parentIndexNumber ?: 0,
             sources = sources,
-            played = userData?.played == true,
-            favorite = userData?.isFavorite == true,
+            played = userData?.played ?: false,
+            favorite = userData?.isFavorite ?: false,
             canPlay = playAccess != PlayAccess.NONE,
-            canDownload = canDownload == true,
+            canDownload = canDownload ?: false,
             runtimeTicks = runTimeTicks ?: 0,
             playbackPositionTicks = userData?.playbackPositionTicks ?: 0L,
             premiereDate = premiereDate,
@@ -66,11 +63,8 @@ suspend fun BaseItemDto.toFindroidEpisode(
             seriesId = seriesId!!,
             seasonId = seasonId!!,
             communityRating = communityRating,
-            people = people?.map { it.toFindroidPerson(jellyfinRepository) } ?: emptyList(),
             missing = locationType == LocationType.VIRTUAL,
             images = toFindroidImages(jellyfinRepository),
-            chapters = toFindroidChapters(),
-            trickplayInfo = trickplay?.mapValues { it.value[it.value.keys.max()]!!.toFindroidTrickplayInfo() },
         )
     } catch (_: NullPointerException) {
         null
@@ -79,13 +73,6 @@ suspend fun BaseItemDto.toFindroidEpisode(
 
 fun FindroidEpisodeDto.toFindroidEpisode(database: ServerDatabaseDao, userId: UUID): FindroidEpisode {
     val userData = database.getUserDataOrCreateNew(id, userId)
-    val sources = database.getSources(id).map { it.toFindroidSource(database) }
-    val trickplayInfos = mutableMapOf<String, FindroidTrickplayInfo>()
-    for (source in sources) {
-        database.getTrickplayInfo(source.id)?.toFindroidTrickplayInfo()?.let {
-            trickplayInfos[source.id] = it
-        }
-    }
     return FindroidEpisode(
         id = id,
         name = name,
@@ -94,7 +81,7 @@ fun FindroidEpisodeDto.toFindroidEpisode(database: ServerDatabaseDao, userId: UU
         indexNumber = indexNumber,
         indexNumberEnd = indexNumberEnd,
         parentIndexNumber = parentIndexNumber,
-        sources = sources,
+        sources = database.getSources(id).map { it.toFindroidSource(database) },
         played = userData.played,
         favorite = userData.favorite,
         canPlay = true,
@@ -106,9 +93,6 @@ fun FindroidEpisodeDto.toFindroidEpisode(database: ServerDatabaseDao, userId: UU
         seriesId = seriesId,
         seasonId = seasonId,
         communityRating = communityRating,
-        people = emptyList(),
         images = FindroidImages(),
-        chapters = chapters,
-        trickplayInfo = trickplayInfos,
     )
 }

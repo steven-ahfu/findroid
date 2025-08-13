@@ -6,12 +6,10 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import androidx.media3.common.Player
 import androidx.media3.ui.TimeBar
-import coil3.load
-import coil3.request.crossfade
-import coil3.request.transformations
-import coil3.transform.RoundedCornersTransformation
-import dev.jdtech.jellyfin.models.Trickplay
-import kotlinx.coroutines.Dispatchers
+import coil.load
+import coil.transform.RoundedCornersTransformation
+import dev.jdtech.jellyfin.utils.bif.BifData
+import dev.jdtech.jellyfin.utils.bif.BifUtil
 import timber.log.Timber
 
 class PreviewScrubListener(
@@ -19,14 +17,14 @@ class PreviewScrubListener(
     private val timeBarView: View,
     private val player: Player,
 ) : TimeBar.OnScrubListener {
-    var currentTrickplay: Trickplay? = null
+    var currentTrickPlay: BifData? = null
     private val roundedCorners = RoundedCornersTransformation(10f)
     private var currentBitMap: Bitmap? = null
 
     override fun onScrubStart(timeBar: TimeBar, position: Long) {
         Timber.d("Scrubbing started at $position")
 
-        if (currentTrickplay == null) {
+        if (currentTrickPlay == null) {
             return
         }
 
@@ -37,38 +35,31 @@ class PreviewScrubListener(
     override fun onScrubMove(timeBar: TimeBar, position: Long) {
         Timber.d("Scrubbing to $position")
 
-        try {
-            val trickplay = currentTrickplay ?: return
-            val image = trickplay.images[position.div(trickplay.interval).toInt()]
+        val currentBifData = currentTrickPlay ?: return
+        val image = BifUtil.getTrickPlayFrame(position.toInt(), currentBifData) ?: return
 
-            val parent = scrubbingPreview.parent as ViewGroup
+        val parent = scrubbingPreview.parent as ViewGroup
 
-            val offset = position.toFloat() / player.duration
-            val minX = scrubbingPreview.left
-            val maxX = parent.width - parent.paddingRight
+        val offset = position.toFloat() / player.duration
+        val minX = scrubbingPreview.left
+        val maxX = parent.width - parent.paddingRight
 
-            val startX = timeBarView.left + (timeBarView.right - timeBarView.left) * offset - scrubbingPreview.width / 2
-            val endX = startX + scrubbingPreview.width
+        val startX = timeBarView.left + (timeBarView.right - timeBarView.left) * offset - scrubbingPreview.width / 2
+        val endX = startX + scrubbingPreview.width
 
-            val layoutX = when {
-                startX >= minX && endX <= maxX -> startX
-                startX < minX -> minX
-                else -> maxX - scrubbingPreview.width
-            }.toFloat()
+        val layoutX = when {
+            startX >= minX && endX <= maxX -> startX
+            startX < minX -> minX
+            else -> maxX - scrubbingPreview.width
+        }.toFloat()
 
-            scrubbingPreview.x = layoutX
+        scrubbingPreview.x = layoutX
 
-            if (currentBitMap != image) {
-                scrubbingPreview.load(image) {
-                    coroutineContext(Dispatchers.Main.immediate)
-                    crossfade(false)
-                    transformations(roundedCorners)
-                }
-                currentBitMap = image
+        if (currentBitMap != image) {
+            scrubbingPreview.load(image) {
+                transformations(roundedCorners)
             }
-        } catch (e: Exception) {
-            scrubbingPreview.visibility = View.GONE
-            Timber.e(e)
+            currentBitMap = image
         }
     }
 

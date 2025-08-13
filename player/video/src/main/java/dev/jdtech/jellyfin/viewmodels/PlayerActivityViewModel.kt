@@ -1,8 +1,6 @@
 package dev.jdtech.jellyfin.viewmodels
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.SavedStateHandle
@@ -19,18 +17,17 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dev.jdtech.jellyfin.models.FindroidSegment
-import dev.jdtech.jellyfin.models.PlayerChapter
+import dev.jdtech.jellyfin.AppPreferences
+import dev.jdtech.jellyfin.models.Intro
 import dev.jdtech.jellyfin.models.PlayerItem
-import dev.jdtech.jellyfin.models.Trickplay
 import dev.jdtech.jellyfin.mpv.MPVPlayer
 import dev.jdtech.jellyfin.player.video.R
 import dev.jdtech.jellyfin.repository.JellyfinRepository
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.utils.bif.BifData
+import dev.jdtech.jellyfin.utils.bif.BifUtil
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,7 +39,6 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.util.UUID
 import javax.inject.Inject
-import kotlin.math.ceil
 
 @HiltViewModel
 class PlayerActivityViewModel
@@ -58,9 +54,8 @@ constructor(
     private val _uiState = MutableStateFlow(
         UiState(
             currentItemTitle = "",
-            currentSegment = null,
-            currentTrickplay = null,
-            currentChapters = null,
+            currentIntro = null,
+            currentTrickPlay = null,
             fileLoaded = false,
         ),
     )
@@ -69,42 +64,43 @@ constructor(
     private val eventsChannel = Channel<PlayerEvents>()
     val eventsChannelFlow = eventsChannel.receiveAsFlow()
 
+    private val intros: MutableMap<UUID, Intro> = mutableMapOf()
+
+    private val trickPlays: MutableMap<UUID, BifData> = mutableMapOf()
+
     data class UiState(
         val currentItemTitle: String,
-        val currentSegment: FindroidSegment?,
-        val currentTrickplay: Trickplay?,
-        val currentChapters: List<PlayerChapter>?,
+        val currentIntro: Intro?,
+        val currentTrickPlay: BifData?,
         val fileLoaded: Boolean,
     )
 
     private var items: Array<PlayerItem> = arrayOf()
 
-    private val trackSelector = DefaultTrackSelector(application)
+    val trackSelector = DefaultTrackSelector(application)
     var playWhenReady = true
     private var currentMediaItemIndex = savedStateHandle["mediaItemIndex"] ?: 0
     private var playbackPosition: Long = savedStateHandle["position"] ?: 0
-    private var currentSegments: List<FindroidSegment> = emptyList()
 
     var playbackSpeed: Float = 1f
 
     private val handler = Handler(Looper.getMainLooper())
 
     init {
-        if (appPreferences.getValue(appPreferences.playerMpv)) {
-            val trackSelectionParameters = TrackSelectionParameters.Builder()
-                .setPreferredAudioLanguage(appPreferences.getValue(appPreferences.preferredAudioLanguage))
-                .setPreferredTextLanguage(appPreferences.getValue(appPreferences.preferredSubtitleLanguage))
+        if (appPreferences.playerMpv) {
+            val trackSelectionParameters = TrackSelectionParameters.Builder(application)
+                .setPreferredAudioLanguage(appPreferences.preferredAudioLanguage)
+                .setPreferredTextLanguage(appPreferences.preferredSubtitleLanguage)
                 .build()
             player = MPVPlayer(
                 context = application,
-                requestAudioFocus = true,
+                requestAudioFocus = false,
                 trackSelectionParameters = trackSelectionParameters,
-                seekBackIncrement = appPreferences.getValue(appPreferences.playerSeekBackInc),
-                seekForwardIncrement = appPreferences.getValue(appPreferences.playerSeekForwardInc),
-                videoOutput = appPreferences.getValue(appPreferences.playerMpvVo),
-                audioOutput = appPreferences.getValue(appPreferences.playerMpvAo),
-                hwDec = appPreferences.getValue(appPreferences.playerMpvHwdec),
-                pauseAtEndOfMediaItems = true,
+                seekBackIncrement = appPreferences.playerSeekBackIncrement,
+                seekForwardIncrement = appPreferences.playerSeekForwardIncrement,
+                videoOutput = appPreferences.playerMpvVo,
+                audioOutput = appPreferences.playerMpvAo,
+                hwDec = appPreferences.playerMpvHwdec,
             )
         } else {
             val renderersFactory =
@@ -114,8 +110,8 @@ constructor(
             trackSelector.setParameters(
                 trackSelector.buildUponParameters()
                     .setTunnelingEnabled(true)
-                    .setPreferredAudioLanguage(appPreferences.getValue(appPreferences.preferredAudioLanguage))
-                    .setPreferredTextLanguage(appPreferences.getValue(appPreferences.preferredSubtitleLanguage)),
+                    .setPreferredAudioLanguage(appPreferences.preferredAudioLanguage)
+                    .setPreferredTextLanguage(appPreferences.preferredSubtitleLanguage),
             )
             player = ExoPlayer.Builder(application, renderersFactory)
                 .setTrackSelector(trackSelector)
@@ -127,9 +123,8 @@ constructor(
                     /* handleAudioFocus = */
                     true,
                 )
-                .setSeekBackIncrementMs(appPreferences.getValue(appPreferences.playerSeekBackInc))
-                .setSeekForwardIncrementMs(appPreferences.getValue(appPreferences.playerSeekForwardInc))
-                .setPauseAtEndOfMediaItems(true)
+                .setSeekBackIncrementMs(appPreferences.playerSeekBackIncrement)
+                .setSeekForwardIncrementMs(appPreferences.playerSeekForwardIncrement)
                 .build()
         }
     }
@@ -151,6 +146,12 @@ constructor(
                             .setMimeType(externalSubtitle.mimeType)
                             .setLanguage(externalSubtitle.language)
                             .build()
+                    }
+
+                    if (appPreferences.playerIntroSkipper) {
+                        jellyfinRepository.getIntroTimestamps(item.itemId)?.let { intro ->
+                            intros[item.itemId] = intro
+                        }
                     }
 
                     Timber.d("Stream url: $streamUrl")
@@ -182,6 +183,11 @@ constructor(
                 currentMediaItemIndex,
                 startPosition,
             )
+            if (appPreferences.playerMpv) { // For some reason, adding a 1ms delay between these two lines fixes a crash when playing with mpv from downloads
+                withContext(Dispatchers.IO) {
+                    Thread.sleep(1)
+                }
+            }
             player.prepare()
             player.play()
             pollPosition(player)
@@ -206,7 +212,7 @@ constructor(
             }
         }
 
-        _uiState.update { it.copy(currentTrickplay = null) }
+        _uiState.update { it.copy(currentTrickPlay = null) }
         playWhenReady = false
         playbackPosition = 0L
         currentMediaItemIndex = 0
@@ -235,14 +241,24 @@ constructor(
                 handler.postDelayed(this, 5000L)
             }
         }
-        val segmentCheckRunnable = object : Runnable {
+        val introCheckRunnable = object : Runnable {
             override fun run() {
-                updateCurrentSegment()
+                if (player.currentMediaItem != null && player.currentMediaItem!!.mediaId.isNotEmpty()) {
+                    val itemId = UUID.fromString(player.currentMediaItem!!.mediaId)
+                    intros[itemId]?.let { intro ->
+                        val seconds = player.currentPosition / 1000.0
+                        if (seconds > intro.showSkipPromptAt && seconds < intro.hideSkipPromptAt) {
+                            _uiState.update { it.copy(currentIntro = intro) }
+                            return@let
+                        }
+                        _uiState.update { it.copy(currentIntro = null) }
+                    }
+                }
                 handler.postDelayed(this, 1000L)
             }
         }
         handler.post(playbackProgressRunnable)
-        handler.post(segmentCheckRunnable)
+        if (intros.isNotEmpty()) handler.post(introCheckRunnable)
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -261,48 +277,16 @@ constructor(
                         } else {
                             item.name
                         }
-                        _uiState.update {
-                            it.copy(
-                                currentItemTitle = itemTitle,
-                                currentSegment = null,
-                                currentChapters = item.chapters,
-                                fileLoaded = false,
-                            )
-                        }
+                        _uiState.update { it.copy(currentItemTitle = itemTitle) }
 
                         jellyfinRepository.postPlaybackStart(item.itemId)
 
-                        if (appPreferences.getValue(appPreferences.playerTrickplay)) {
-                            getTrickplay(item)
-                        }
-                        if (appPreferences.getValue(appPreferences.playerIntroSkipper)) {
-                            getSegments(item)
+                        if (appPreferences.playerTrickPlay) {
+                            getTrickPlay(item.itemId)
                         }
                     }
             } catch (e: Exception) {
                 Timber.e(e)
-            }
-        }
-    }
-
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        // Report playback stopped for current item and transition to the next one
-        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && player.playbackState == ExoPlayer.STATE_READY) {
-            viewModelScope.launch {
-                val mediaId = player.currentMediaItem?.mediaId
-                val position = player.currentPosition
-                val duration = player.duration
-                try {
-                    jellyfinRepository.postPlaybackStop(
-                        UUID.fromString(mediaId),
-                        position.times(10000),
-                        position.div(duration.toFloat()).times(100).toInt(),
-                    )
-                } catch (e: Exception) {
-                    Timber.e(e)
-                }
-                player.seekToNextMediaItem()
-                player.play()
             }
         }
     }
@@ -359,140 +343,31 @@ constructor(
         playbackSpeed = speed
     }
 
-    private suspend fun getTrickplay(item: PlayerItem) {
-        val trickplayInfo = item.trickplayInfo ?: return
-        Timber.d("Trickplay Resolution: ${trickplayInfo.width}")
+    private suspend fun getTrickPlay(itemId: UUID) {
+        if (trickPlays[itemId] != null) return
+        jellyfinRepository.getTrickPlayManifest(itemId)
+            ?.let { trickPlayManifest ->
+                val widthResolution =
+                    trickPlayManifest.widthResolutions.max()
+                Timber.d("Trickplay Resolution: $widthResolution")
 
-        withContext(Dispatchers.Default) {
-            val maxIndex = ceil(trickplayInfo.thumbnailCount.toDouble().div(trickplayInfo.tileWidth * trickplayInfo.tileHeight)).toInt()
-            val bitmaps = mutableListOf<Bitmap>()
-
-            for (i in 0..maxIndex) {
-                jellyfinRepository.getTrickplayData(
-                    item.itemId,
-                    trickplayInfo.width,
-                    i,
+                jellyfinRepository.getTrickPlayData(
+                    itemId,
+                    widthResolution,
                 )?.let { byteArray ->
-                    val fullBitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
-                    for (offsetY in 0..<trickplayInfo.height * trickplayInfo.tileHeight step trickplayInfo.height) {
-                        for (offsetX in 0..<trickplayInfo.width * trickplayInfo.tileWidth step trickplayInfo.width) {
-                            val bitmap = Bitmap.createBitmap(fullBitmap, offsetX, offsetY, trickplayInfo.width, trickplayInfo.height)
-                            bitmaps.add(bitmap)
-                        }
+                    val trickPlayData =
+                        BifUtil.trickPlayDecode(byteArray, widthResolution)
+
+                    trickPlayData?.let { bifData ->
+                        Timber.d("Trickplay Images: ${bifData.imageCount}")
+                        trickPlays[itemId] = bifData
+                        _uiState.update { it.copy(currentTrickPlay = trickPlays[itemId]) }
                     }
                 }
             }
-            _uiState.update { it.copy(currentTrickplay = Trickplay(trickplayInfo.interval, bitmaps)) }
-        }
-    }
-
-    private suspend fun getSegments(item: PlayerItem) {
-        jellyfinRepository.getSegments(item.itemId).let { segments ->
-            currentSegments = segments
-        }
-    }
-
-    private fun updateCurrentSegment() {
-        if (currentSegments.isEmpty()) {
-            return
-        }
-        val seconds = player.currentPosition / 1000.0
-
-        val currentSegment = currentSegments.find { segment -> seconds in segment.startTime..<segment.endTime }
-        Timber.tag("SegmentInfo").d("currentSegment: %s", currentSegment)
-        _uiState.update { it.copy(currentSegment = currentSegment) }
-    }
-
-    /**
-     * Get chapters of current item
-     * @return list of [PlayerChapter]
-     */
-    private fun getChapters(): List<PlayerChapter>? {
-        return uiState.value.currentChapters
-    }
-
-    /**
-     * Get the index of the current chapter
-     * @return the index of the current chapter
-     */
-    private fun getCurrentChapterIndex(): Int? {
-        val chapters = getChapters() ?: return null
-
-        for (i in chapters.indices.reversed()) {
-            if (chapters[i].startPosition < player.currentPosition) {
-                return i
-            }
-        }
-
-        return null
-    }
-
-    /**
-     * Get the index of the next chapter
-     * @return the index of the next chapter
-     */
-    private fun getNextChapterIndex(): Int? {
-        val chapters = getChapters() ?: return null
-        val currentChapterIndex = getCurrentChapterIndex() ?: return null
-
-        return minOf(chapters.size - 1, currentChapterIndex + 1)
-    }
-
-    /**
-     * Get the index of the previous chapter.
-     * Only use this for seeking as it will return the current chapter when player position is more than 5 seconds past the start of the chapter
-     * @return the index of the previous chapter
-     */
-    private fun getPreviousChapterIndex(): Int? {
-        val chapters = getChapters() ?: return null
-        val currentChapterIndex = getCurrentChapterIndex() ?: return null
-
-        // Return current chapter when more than 5 seconds past chapter start
-        if (player.currentPosition > chapters[currentChapterIndex].startPosition + 5000L) {
-            return currentChapterIndex
-        }
-
-        return maxOf(0, currentChapterIndex - 1)
-    }
-
-    fun isFirstChapter(): Boolean? = getChapters()?.let { getCurrentChapterIndex() == 0 }
-    fun isLastChapter(): Boolean? = getChapters()?.let { chapters -> getCurrentChapterIndex() == chapters.size - 1 }
-
-    /**
-     * Seek to chapter
-     * @param [chapterIndex] the index of the chapter to seek to
-     * @return the [PlayerChapter] which has been sought to
-     */
-    private fun seekToChapter(chapterIndex: Int): PlayerChapter? {
-        return getChapters()?.getOrNull(chapterIndex)?.also { chapter ->
-            player.seekTo(chapter.startPosition)
-        }
-    }
-
-    /**
-     * Seek to the next chapter
-     * @return the [PlayerChapter] which has been sought to
-     */
-    fun seekToNextChapter(): PlayerChapter? {
-        return getNextChapterIndex()?.let { seekToChapter(it) }
-    }
-
-    /**
-     * Seek to the previous chapter
-     * Will seek to start of current chapter if player position is more than 5 seconds past start of chapter
-     * @return the [PlayerChapter] which has been sought to
-     */
-    fun seekToPreviousChapter(): PlayerChapter? {
-        return getPreviousChapterIndex()?.let { seekToChapter(it) }
-    }
-
-    override fun onIsPlayingChanged(isPlaying: Boolean) {
-        super.onIsPlayingChanged(isPlaying)
-        eventsChannel.trySend(PlayerEvents.IsPlayingChanged(isPlaying))
     }
 }
 
 sealed interface PlayerEvents {
     data object NavigateBack : PlayerEvents
-    data class IsPlayingChanged(val isPlaying: Boolean) : PlayerEvents
 }

@@ -2,21 +2,17 @@ package dev.jdtech.jellyfin
 
 import android.app.AppOpsManager
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.Process
-import android.provider.Settings
 import android.util.Rational
-import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -31,18 +27,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.DefaultTimeBar
-import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import androidx.navigation.navArgs
 import dagger.hilt.android.AndroidEntryPoint
 import dev.jdtech.jellyfin.databinding.ActivityPlayerBinding
 import dev.jdtech.jellyfin.dialogs.SpeedSelectionDialogFragment
 import dev.jdtech.jellyfin.dialogs.TrackSelectionDialogFragment
-import dev.jdtech.jellyfin.models.FindroidSegment
-import dev.jdtech.jellyfin.models.FindroidSegmentType
-import dev.jdtech.jellyfin.models.PlayerItem
-import dev.jdtech.jellyfin.settings.domain.AppPreferences
+import dev.jdtech.jellyfin.mpv.MPVPlayer
 import dev.jdtech.jellyfin.utils.PlayerGestureHelper
 import dev.jdtech.jellyfin.utils.PreviewScrubListener
 import dev.jdtech.jellyfin.viewmodels.PlayerActivityViewModel
@@ -50,7 +43,6 @@ import dev.jdtech.jellyfin.viewmodels.PlayerEvents
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
-import dev.jdtech.jellyfin.player.video.R as VideoR
 
 var isControlsLocked: Boolean = false
 
@@ -64,10 +56,6 @@ class PlayerActivity : BasePlayerActivity() {
     private var playerGestureHelper: PlayerGestureHelper? = null
     override val viewModel: PlayerActivityViewModel by viewModels()
     private var previewScrubListener: PreviewScrubListener? = null
-    private var wasZoom: Boolean = false
-    private var segment: FindroidSegment? = null
-
-    private lateinit var skipSegmentButton: Button
 
     private val isPipSupported by lazy {
         // Check if device has PiP feature
@@ -76,31 +64,19 @@ class PlayerActivity : BasePlayerActivity() {
         }
 
         // Check if PiP is enabled for the app
-        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager?
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager?
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps?.checkOpNoThrow(AppOpsManager.OPSTR_PICTURE_IN_PICTURE, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+            appOps?.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_PICTURE_IN_PICTURE, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
         } else {
             @Suppress("DEPRECATION")
             appOps?.checkOpNoThrow(AppOpsManager.OPSTR_PICTURE_IN_PICTURE, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
-        }
-    }
-
-    private val handler = Handler(Looper.getMainLooper())
-    private val skipButtonTimeout = Runnable {
-        if (!binding.playerView.isControllerFullyVisible) {
-            skipSegmentButton.isVisible = false
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val items = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.extras!!.getParcelableArrayList("items", PlayerItem::class.java)!!.toTypedArray()
-        } else {
-            @Suppress("DEPRECATION")
-            intent.extras!!.getParcelableArrayList<PlayerItem>("items")!!.toTypedArray()
-        }
+        val args: PlayerActivityArgs by navArgs()
 
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -123,17 +99,21 @@ class PlayerActivity : BasePlayerActivity() {
         configureInsets(playerControls)
         configureInsets(lockedControls)
 
-        if (appPreferences.getValue(appPreferences.playerGestures)) {
+        if (appPreferences.playerGestures) {
             playerGestureHelper = PlayerGestureHelper(
                 appPreferences,
                 this,
                 binding.playerView,
-                getSystemService(AUDIO_SERVICE) as AudioManager,
+                getSystemService(Context.AUDIO_SERVICE) as AudioManager,
             )
         }
 
         binding.playerView.findViewById<View>(R.id.back_button).setOnClickListener {
-            finishPlayback()
+            finish()
+        }
+
+        binding.playerView.findViewById<View>(R.id.back_button_alt).setOnClickListener {
+            finish()
         }
 
         val videoNameTextView = binding.playerView.findViewById<TextView>(R.id.video_name)
@@ -141,7 +121,7 @@ class PlayerActivity : BasePlayerActivity() {
         val audioButton = binding.playerView.findViewById<ImageButton>(R.id.btn_audio_track)
         val subtitleButton = binding.playerView.findViewById<ImageButton>(R.id.btn_subtitle)
         val speedButton = binding.playerView.findViewById<ImageButton>(R.id.btn_speed)
-        skipSegmentButton = binding.playerView.findViewById(R.id.btn_skip_segment)
+        val skipIntroButton = binding.playerView.findViewById<Button>(R.id.btn_skip_intro)
         val pipButton = binding.playerView.findViewById<ImageButton>(R.id.btn_pip)
         val lockButton = binding.playerView.findViewById<ImageButton>(R.id.btn_lockview)
         val unlockButton = binding.playerView.findViewById<ImageButton>(R.id.btn_unlock)
@@ -155,50 +135,17 @@ class PlayerActivity : BasePlayerActivity() {
                             // Title
                             videoNameTextView.text = currentItemTitle
 
-                            // Skip segment button
-                            segment = currentSegment
-                            currentSegment?.let { segment ->
-                                // Button text
-                                skipSegmentButton.text = when (segment.type) {
-                                    FindroidSegmentType.INTRO -> getString(VideoR.string.player_controls_skip_intro)
-                                    FindroidSegmentType.CREDITS -> getString(VideoR.string.player_controls_skip_credits)
-                                    else -> ""
+                            // Skip Intro button
+                            skipIntroButton.isVisible = !isInPictureInPictureMode && currentIntro != null
+                            skipIntroButton.setOnClickListener {
+                                currentIntro?.let {
+                                    binding.playerView.player?.seekTo((it.introEnd * 1000).toLong())
                                 }
-                                // Buttons visibility
-                                skipSegmentButton.isVisible = segment.type != FindroidSegmentType.UNKNOWN && !isInPictureInPictureMode
-                                if (skipSegmentButton.isVisible) {
-                                    handler.removeCallbacks(skipButtonTimeout)
-                                    handler.postDelayed(skipButtonTimeout, 5000)
-                                }
-
-                                // onClick
-                                skipSegmentButton.setOnClickListener {
-                                    binding.playerView.player?.seekTo((segment.endTime * 1000).toLong())
-                                    skipSegmentButton.isVisible = false
-                                }
-                            } ?: run {
-                                skipSegmentButton.isVisible = false
                             }
 
-                            // Trickplay
+                            // Trick Play
                             previewScrubListener?.let {
-                                it.currentTrickplay = currentTrickplay
-                            }
-
-                            playerGestureHelper?.let {
-                                it.currentTrickplay = currentTrickplay
-                            }
-
-                            // Chapters
-                            if (appPreferences.getValue(appPreferences.playerChapterMarkers) && currentChapters != null) {
-                                currentChapters?.let { chapters ->
-                                    val playerControlView = findViewById<PlayerControlView>(R.id.exo_controller)
-                                    val numOfChapters = chapters.size
-                                    playerControlView.setExtraAdGroupMarkers(
-                                        LongArray(numOfChapters) { index -> chapters[index].startPosition },
-                                        BooleanArray(numOfChapters) { false },
-                                    )
-                                }
+                                it.currentTrickPlay = currentTrickPlay
                             }
 
                             // File Loaded
@@ -221,14 +168,7 @@ class PlayerActivity : BasePlayerActivity() {
                 launch {
                     viewModel.eventsChannelFlow.collect { event ->
                         when (event) {
-                            is PlayerEvents.NavigateBack -> finishPlayback()
-                            is PlayerEvents.IsPlayingChanged -> {
-                                if (appPreferences.getValue(appPreferences.playerPipGesture)) {
-                                    try {
-                                        setPictureInPictureParams(pipParams(event.isPlaying))
-                                    } catch (_: IllegalArgumentException) { }
-                                }
-                            }
+                            is PlayerEvents.NavigateBack -> finish()
                         }
                     }
                 }
@@ -298,12 +238,9 @@ class PlayerActivity : BasePlayerActivity() {
             pictureInPicture()
         }
 
-        // Set marker color
-        val timeBar = binding.playerView.findViewById<DefaultTimeBar>(R.id.exo_progress)
-        timeBar.setAdMarkerColor(Color.WHITE)
-
-        if (appPreferences.getValue(appPreferences.playerTrickplay)) {
+        if (appPreferences.playerTrickPlay) {
             val imagePreview = binding.playerView.findViewById<ImageView>(R.id.image_preview)
+            val timeBar = binding.playerView.findViewById<DefaultTimeBar>(R.id.exo_progress)
             previewScrubListener = PreviewScrubListener(
                 imagePreview,
                 timeBar,
@@ -313,19 +250,11 @@ class PlayerActivity : BasePlayerActivity() {
             timeBar.addListener(previewScrubListener!!)
         }
 
-        binding.playerView.setControllerVisibilityListener(
-            PlayerView.ControllerVisibilityListener { visibility ->
-                if (segment != null) {
-                    skipSegmentButton.visibility = visibility
-                }
-            },
-        )
-
-        viewModel.initializePlayer(items)
+        viewModel.initializePlayer(args.items)
         hideSystemUI()
     }
 
-    override fun onNewIntent(intent: Intent) {
+    override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
 
@@ -334,26 +263,12 @@ class PlayerActivity : BasePlayerActivity() {
     }
 
     override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
-            appPreferences.getValue(appPreferences.playerPipGesture) &&
-            viewModel.player.isPlaying &&
-            !isControlsLocked
-        ) {
+        if (appPreferences.playerPipGesture && viewModel.player.isPlaying && !isControlsLocked) {
             pictureInPicture()
         }
     }
 
-    private fun finishPlayback() {
-        try {
-            viewModel.player.clearVideoSurfaceView(binding.playerView.videoSurfaceView as SurfaceView)
-        } catch (e: Exception) {
-            Timber.e(e)
-        }
-        finish()
-    }
-
-    private fun pipParams(enableAutoEnter: Boolean = viewModel.player.isPlaying): PictureInPictureParams {
+    private fun pipParams(): PictureInPictureParams {
         val displayAspectRatio = Rational(binding.playerView.width, binding.playerView.height)
 
         val aspectRatio = binding.playerView.player?.videoSize?.let {
@@ -381,20 +296,23 @@ class PlayerActivity : BasePlayerActivity() {
             )
         }
 
-        val builder = PictureInPictureParams.Builder()
+        return PictureInPictureParams.Builder()
             .setAspectRatio(aspectRatio)
             .setSourceRectHint(sourceRectHint)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(enableAutoEnter)
-        }
-
-        return builder.build()
+            .build()
     }
 
     private fun pictureInPicture() {
         if (!isPipSupported) {
             return
+        }
+        binding.playerView.useController = false
+        binding.playerView.findViewById<Button>(R.id.btn_skip_intro).isVisible = false
+
+        if (binding.playerView.player is MPVPlayer) {
+            (binding.playerView.player as MPVPlayer).updateZoomMode(false)
+        } else {
+            binding.playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
 
         try {
@@ -407,35 +325,8 @@ class PlayerActivity : BasePlayerActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        when (isInPictureInPictureMode) {
-            true -> {
-                binding.playerView.useController = false
-                skipSegmentButton.isVisible = false
-
-                wasZoom = playerGestureHelper?.isZoomEnabled == true
-                playerGestureHelper?.updateZoomMode(false)
-
-                // Brightness mode Auto
-                window.attributes = window.attributes.apply {
-                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                }
-            }
-            false -> {
-                binding.playerView.useController = true
-                playerGestureHelper?.updateZoomMode(wasZoom)
-
-                // Override auto brightness
-                window.attributes = window.attributes.apply {
-                    screenBrightness = if (appPreferences.getValue(appPreferences.playerGesturesBrightnessRemember)) {
-                        appPreferences.getValue(appPreferences.playerBrightness)
-                    } else {
-                        Settings.System.getInt(
-                            contentResolver,
-                            Settings.System.SCREEN_BRIGHTNESS,
-                        ).toFloat() / 255
-                    }
-                }
-            }
+        if (!isInPictureInPictureMode) {
+            binding.playerView.useController = true
         }
     }
 }

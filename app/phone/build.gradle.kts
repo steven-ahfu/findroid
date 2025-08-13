@@ -1,9 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose.compiler)
     alias(libs.plugins.kotlin.parcelize)
-    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.androidx.navigation.safeargs)
     alias(libs.plugins.hilt)
@@ -23,20 +21,6 @@ android {
 
         versionCode = Versions.appCode
         versionName = Versions.appName
-
-        testInstrumentationRunner = "dev.jdtech.jellyfin.HiltTestRunner"
-    }
-
-    applicationVariants.all {
-        val variant = this
-        variant.outputs
-            .map { it as com.android.build.gradle.internal.api.BaseVariantOutputImpl }
-            .forEach { output ->
-                if (variant.buildType.name == "release") {
-                    val outputFileName = "findroid-v${variant.versionName}-${variant.flavorName}-${output.getFilter("ABI")}.apk"
-                    output.outputFileName = outputFileName
-                }
-            }
     }
 
     buildTypes {
@@ -63,6 +47,13 @@ android {
             dimension = "variant"
             isDefault = true
         }
+        register("huawei") {
+            dimension = "variant"
+        }
+
+        register("chromecast") {
+            dimension = "variant"
+        }
     }
 
     splits {
@@ -74,8 +65,6 @@ android {
     }
 
     compileOptions {
-        isCoreLibraryDesugaringEnabled = true
-
         sourceCompatibility = Versions.java
         targetCompatibility = Versions.java
     }
@@ -83,14 +72,6 @@ android {
     buildFeatures {
         buildConfig = true
         viewBinding = true
-        compose = true
-    }
-
-    dependenciesInfo {
-        // Disables dependency metadata when building APKs.
-        includeInApk = false
-        // Disables dependency metadata when building Android App Bundles.
-        includeInBundle = false
     }
 }
 
@@ -103,55 +84,38 @@ ktlint {
 dependencies {
     implementation(projects.core)
     implementation(projects.data)
+    implementation(projects.preferences)
     implementation(projects.player.core)
     implementation(projects.player.video)
-    implementation(projects.setup)
-    implementation(projects.modes.film)
-    implementation(projects.settings)
-
     implementation(libs.aboutlibraries.core)
-    implementation(libs.aboutlibraries.compose.m3)
+    implementation(libs.aboutlibraries)
     implementation(libs.androidx.activity)
-    implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.appcompat)
-
-    // Compose
-    implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.compose.runtime)
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    debugImplementation(libs.androidx.compose.ui.tooling)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material3.adaptive.navigation.suite)
-    implementation(libs.androidx.hilt.navigation.compose)
-
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.core)
     implementation(libs.androidx.hilt.work)
+    implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.navigation.fragment)
     implementation(libs.androidx.navigation.ui)
     implementation(libs.androidx.paging)
-    implementation(libs.androidx.paging.compose)
+    implementation(libs.androidx.preference)
     implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.swiperefreshlayout)
     implementation(libs.androidx.work)
-    implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
-    implementation(libs.coil.network.cache.control)
+    implementation(libs.coil)
     implementation(libs.coil.svg)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     implementation(libs.jellyfin.core)
     compileOnly(libs.libmpv)
     implementation(libs.material)
-    implementation(libs.media3.ffmpeg.decoder)
+    implementation(libs.mediarouter)
+    "chromecastImplementation"(libs.playServicesCastFramework)
     implementation(libs.timber)
 
-    coreLibraryDesugaring(libs.android.desugar.jdk)
-
-    implementation(libs.kotlinx.serialization.json)
-    implementation(libs.androidx.hilt.navigation.compose)
-    implementation(libs.androidx.navigation.compose)
+    implementation(rootProject.files("libs/lib-decoder-ffmpeg-release.aar"))
 }

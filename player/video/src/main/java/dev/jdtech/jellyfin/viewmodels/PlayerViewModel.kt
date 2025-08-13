@@ -1,22 +1,22 @@
 package dev.jdtech.jellyfin.viewmodels
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MimeTypes
+import com.google.android.gms.cast.framework.CastContext
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.jdtech.jellyfin.api.JellyfinApi
 import dev.jdtech.jellyfin.models.ExternalSubtitle
-import dev.jdtech.jellyfin.models.FindroidChapter
 import dev.jdtech.jellyfin.models.FindroidEpisode
 import dev.jdtech.jellyfin.models.FindroidItem
 import dev.jdtech.jellyfin.models.FindroidMovie
 import dev.jdtech.jellyfin.models.FindroidSeason
 import dev.jdtech.jellyfin.models.FindroidShow
 import dev.jdtech.jellyfin.models.FindroidSourceType
-import dev.jdtech.jellyfin.models.FindroidSources
-import dev.jdtech.jellyfin.models.PlayerChapter
 import dev.jdtech.jellyfin.models.PlayerItem
-import dev.jdtech.jellyfin.models.TrickplayInfo
 import dev.jdtech.jellyfin.repository.JellyfinRepository
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -29,6 +29,8 @@ import javax.inject.Inject
 @HiltViewModel
 class PlayerViewModel @Inject internal constructor(
     private val repository: JellyfinRepository,
+    private val jellyfinApi: JellyfinApi,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
     private val eventsChannel = Channel<PlayerItemsEvent>()
     val eventsChannelFlow = eventsChannel.receiveAsFlow()
@@ -36,12 +38,22 @@ class PlayerViewModel @Inject internal constructor(
     fun loadPlayerItems(
         item: FindroidItem,
         mediaSourceIndex: Int? = null,
-        startFromBeginning: Boolean = false,
     ) {
         Timber.d("Loading player items for item ${item.id}")
 
         viewModelScope.launch {
-            val playbackPosition = if (!startFromBeginning) item.playbackPositionTicks.div(10000) else 0
+            val session = CastContext.getSharedInstance(context).sessionManager.currentCastSession
+
+            if (session != null) {
+                val thing =
+                    "{\"options\":{\"ids\":[\"${item.id}\"],\"startPositionTicks\":${
+                        item.playbackPositionTicks
+                    },\"serverId\":\"\",\"fullscreen\":true,\"items\":[{\"Id\":\"${item.id}\",\"ServerId\":\"\",\"Name\":\"${item.name}\",\"Type\":\"${item.sources.first().type}\",\"MediaType\":\"${item.sources.first().mediaStreams.first().type}\",\"IsFolder\":false}]},\"command\":\"PlayNow\",\"userId\":\"${jellyfinApi.userId}\",\"deviceId\":\"${jellyfinApi.api.deviceInfo.id}\",\"accessToken\":\"${jellyfinApi.api.accessToken}\",\"serverAddress\":\"${jellyfinApi.api.baseUrl}\",\"serverId\":\"\",\"serverVersion\":\"\",\"receiverName\":\"Living Room TV\",\"subtitleAppearance\":{\"verticalPosition\":-3},\"subtitleBurnIn\":\"\"}"
+                session.sendMessage("urn:x-cast:com.connectsdk", thing)
+                return@launch
+            }
+
+            val playbackPosition = item.playbackPositionTicks.div(10000)
 
             try {
                 val items = prepareMediaPlayerItems(item, playbackPosition, mediaSourceIndex)
@@ -118,7 +130,7 @@ class PlayerViewModel @Inject internal constructor(
             .getEpisodes(
                 seriesId = item.seriesId,
                 seasonId = item.seasonId,
-                fields = listOf(ItemFields.MEDIA_SOURCES, ItemFields.CHAPTERS, ItemFields.TRICKPLAY),
+                fields = listOf(ItemFields.MEDIA_SOURCES),
                 startItemId = item.id,
                 limit = if (userConfig?.enableNextEpisodeAutoPlay != false) null else 1,
             )
@@ -142,34 +154,25 @@ class PlayerViewModel @Inject internal constructor(
                 mediaStream.isExternal && mediaStream.type == MediaStreamType.SUBTITLE && !mediaStream.path.isNullOrBlank()
             }
             .map { mediaStream ->
+                // Temp fix for vtt
+                // Jellyfin returns a srt stream when it should return vtt stream.
+                var deliveryUrl = mediaStream.path!!
+                if (mediaStream.codec == "webvtt") {
+                    deliveryUrl = deliveryUrl.replace("Stream.srt", "Stream.vtt")
+                }
+
                 ExternalSubtitle(
                     mediaStream.title,
                     mediaStream.language,
-                    Uri.parse(mediaStream.path!!),
+                    Uri.parse(deliveryUrl),
                     when (mediaStream.codec) {
                         "subrip" -> MimeTypes.APPLICATION_SUBRIP
-                        "webvtt" -> MimeTypes.APPLICATION_SUBRIP
+                        "webvtt" -> MimeTypes.TEXT_VTT
                         "ass" -> MimeTypes.TEXT_SSA
                         else -> MimeTypes.TEXT_UNKNOWN
                     },
                 )
             }
-        val trickplayInfo = when (this) {
-            is FindroidSources -> {
-                this.trickplayInfo?.get(mediaSource.id)?.let {
-                    TrickplayInfo(
-                        width = it.width,
-                        height = it.height,
-                        tileWidth = it.tileWidth,
-                        tileHeight = it.tileHeight,
-                        thumbnailCount = it.thumbnailCount,
-                        interval = it.interval,
-                        bandwidth = it.bandwidth,
-                    )
-                }
-            }
-            else -> null
-        }
         return PlayerItem(
             name = name,
             itemId = id,
@@ -180,18 +183,7 @@ class PlayerViewModel @Inject internal constructor(
             indexNumber = if (this is FindroidEpisode) indexNumber else null,
             indexNumberEnd = if (this is FindroidEpisode) indexNumberEnd else null,
             externalSubtitles = externalSubtitles,
-            chapters = chapters.toPlayerChapters(),
-            trickplayInfo = trickplayInfo,
         )
-    }
-
-    private fun List<FindroidChapter>?.toPlayerChapters(): List<PlayerChapter>? {
-        return this?.map { chapter ->
-            PlayerChapter(
-                startPosition = chapter.startPosition,
-                name = chapter.name,
-            )
-        }
     }
 }
 
